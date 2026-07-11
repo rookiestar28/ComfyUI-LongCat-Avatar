@@ -29,7 +29,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Model"
+        "Node name for S&R": "LongCat_Video_SM_Model",
+        "aux_id": "rookiestar28/ComfyUI-LongCat-Avatar",
+        "ver": "0.2.0"
       },
       "widgets_values": [
         "official_sharded",
@@ -90,7 +92,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Sampler"
+        "Node name for S&R": "LongCat_Video_SM_Sampler",
+        "aux_id": "rookiestar28/ComfyUI-LongCat-Avatar",
+        "ver": "0.2.0"
       },
       "widgets_values": [
         "ai2v",
@@ -218,7 +222,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Encode"
+        "Node name for S&R": "LongCat_Video_SM_Encode",
+        "aux_id": "rookiestar28/ComfyUI-LongCat-Avatar",
+        "ver": "0.2.0"
       },
       "widgets_values": [
         "LongCat-Video",
@@ -377,7 +383,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Audio"
+        "Node name for S&R": "LongCat_Video_SM_Audio",
+        "aux_id": "rookiestar28/ComfyUI-LongCat-Avatar",
+        "ver": "0.2.0"
       },
       "widgets_values": [
         25,
@@ -434,7 +442,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_WhisperModel"
+        "Node name for S&R": "LongCat_Video_SM_WhisperModel",
+        "aux_id": "rookiestar28/ComfyUI-LongCat-Avatar",
+        "ver": "0.2.0"
       },
       "widgets_values": [
         "whisper-large-v3.safetensors"
@@ -465,7 +475,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_VocalModel"
+        "Node name for S&R": "LongCat_Video_SM_VocalModel",
+        "aux_id": "rookiestar28/ComfyUI-LongCat-Avatar",
+        "ver": "0.2.0"
       },
       "widgets_values": [
         "Kim_Vocal_2.onnx"
@@ -513,7 +525,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Vocal"
+        "Node name for S&R": "LongCat_Video_SM_Vocal",
+        "aux_id": "rookiestar28/ComfyUI-LongCat-Avatar",
+        "ver": "0.2.0"
       },
       "widgets_values": []
     },
@@ -602,7 +616,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_AudioCrop"
+        "Node name for S&R": "LongCat_Video_SM_AudioCrop",
+        "aux_id": "rookiestar28/ComfyUI-LongCat-Avatar",
+        "ver": "0.2.0"
       },
       "widgets_values": [
         "0:27",

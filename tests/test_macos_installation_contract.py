@@ -49,15 +49,29 @@ class MacosInstallationContractTests(unittest.TestCase):
         self.assertEqual(report["python"]["declared"], ">=3.10")
         self.assertEqual(report["nodes"]["registered"], json.loads(FIXTURE.read_text(encoding="utf-8"))["registered_node_ids"])
 
-    def test_healthy_expectation_rejects_the_known_broken_baseline(self):
+    def test_healthy_expectation_still_requires_distribution_evidence(self):
         result = run_inspector("--expect", "healthy")
 
         self.assertEqual(result.returncode, 1)
         report = json.loads(result.stdout)
         self.assertFalse(report["healthy"])
         self.assertFalse(report["startup"]["broken"])
-        self.assertTrue(report["package"]["broken"])
+        self.assertFalse(report["package"]["broken"])
         self.assertTrue(report["distribution"]["broken"])
+
+    def test_current_package_contract_is_healthy_before_distribution_gate(self):
+        result = run_inspector("--expect", "package-healthy")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertFalse(report["startup"]["broken"])
+        self.assertFalse(report["package"]["broken"])
+        self.assertTrue(report["distribution"]["broken"])
+        self.assertTrue(report["workflow"]["provenance_complete"])
+        self.assertEqual(report["nodes"]["registered_only"], [
+            "LongCat_Video_SM_AudioWindow",
+            "LongCat_Video_SM_MLXGenerate",
+        ])
 
     def test_baseline_fixture_is_public_safe_and_source_pinned(self):
         baseline = json.loads(FIXTURE.read_text(encoding="utf-8"))

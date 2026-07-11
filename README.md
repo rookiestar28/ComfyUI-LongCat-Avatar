@@ -101,10 +101,13 @@ Install this custom node inside ComfyUI:
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone https://github.com/rookiestar28/ComfyUI-LongCat-Avatar
+git clone --branch macOS-MLX --single-branch https://github.com/rookiestar28/ComfyUI-LongCat-Avatar
 cd ComfyUI-LongCat-Avatar
 pip install -r requirements.txt
 ```
+
+The Registry package installs the CUDA/main release, not this independent
+macOS-MLX branch. Use the branch-selecting clone command above for this path.
 
 Use the Python environment that launches ComfyUI for the custom node itself.
 Create a separate MLX runner environment for Apple Silicon inference:
@@ -121,8 +124,11 @@ Install the external MLX runtime package used by the runner. During development
 this branch tracks the `longcat-avatar-mlx` package shape:
 
 ```bash
-.venv-mlx/bin/pip install git+https://github.com/xocialize/longcat-avatar-mlx
+.venv-mlx/bin/pip install git+https://github.com/xocialize/longcat-avatar-mlx@8bba8bb
 ```
+
+The short commit pin above corresponds to the audited MLX reference snapshot;
+update it only after reviewing a newer upstream revision.
 
 System prerequisite:
 

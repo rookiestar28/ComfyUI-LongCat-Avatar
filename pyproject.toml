@@ -10,11 +10,29 @@ license = {file = "LICENSE"}
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{name = "rookiestar28"}]
-dynamic = ["dependencies"]
+dependencies = [
+    "diffusers>=0.35.1",
+    "transformers>=4.41.0",
+    "safetensors>=0.4.5",
+    "einops>=0.8.0",
+    "ftfy>=6.2.0",
+    "regex>=2024.5.15",
+    "tqdm>=4.66.0",
+    "Pillow>=10.0.0",
+    "numpy>=1.26.0",
+    "scipy>=1.11.0",
+    "soundfile>=0.12.1",
+    "librosa>=0.10.0",
+    "pyloudnorm>=0.1.1",
+    "imageio>=2.34.0",
+    "imageio-ffmpeg>=0.5.1",
+    "audio-separator>=0.30.2",
+    "onnx>=1.18.0",
+    "onnxruntime>=1.16.3",
+]
 classifiers = [
-    "Operating System :: Microsoft :: Windows",
-    "Operating System :: POSIX :: Linux",
-    "Environment :: GPU :: NVIDIA CUDA",
+    "Operating System :: MacOS",
+    "Environment :: GPU :: Apple Metal",
 ]
 
 [project.urls]
@@ -22,13 +40,11 @@ Repository = "https://github.com/rookiestar28/ComfyUI-LongCat-Avatar"
 Documentation = "https://github.com/rookiestar28/ComfyUI-LongCat-Avatar#readme"
 "Bug Tracker" = "https://github.com/rookiestar28/ComfyUI-LongCat-Avatar/issues"
 
-[tool.setuptools.dynamic]
-dependencies = {file = ["requirements.txt"]}
-
 [tool.comfy]
 PublisherId = "rookiestar"
 DisplayName = "ComfyUI LongCat Avatar"
 Icon = "LongCat_Video/assets/longcat-video_logo.svg"
+requires-comfyui = ">=0.22.3"
 
 [tool.ruff]
 target-version = "py310"

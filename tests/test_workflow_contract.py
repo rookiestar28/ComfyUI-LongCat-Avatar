@@ -1,4 +1,5 @@
 import json
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -27,6 +28,20 @@ def input_by_name(node, name):
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_longcat_nodes_use_branch_provenance_and_dynamic_package_version(self):
+        workflow = load_workflow()
+        with Path("pyproject.toml").open("rb") as handle:
+            package_version = tomllib.load(handle)["project"]["version"]
+        custom_nodes = [node for node in workflow["nodes"] if node["type"].startswith("LongCat_")]
+
+        self.assertEqual(len(custom_nodes), 8)
+        self.assertRegex(package_version, r"^\d+\.\d+\.\d+$")
+        for node in custom_nodes:
+            properties = node["properties"]
+            self.assertEqual(properties.get("aux_id"), "rookiestar28/ComfyUI-LongCat-Avatar")
+            self.assertEqual(properties.get("ver"), package_version)
+            self.assertNotIn("cnr_id", properties)
+
     def test_example_workflow_uses_supported_longcat_nodes(self):
         workflow_nodes = nodes_by_type(load_workflow())
 
