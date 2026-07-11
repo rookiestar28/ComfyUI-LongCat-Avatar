@@ -1,4 +1,6 @@
+import ast
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import LongCat_Video.attention_contract as attention_contract
@@ -22,6 +24,23 @@ from LongCat_Video.attention_contract import (
 
 
 class AttentionContractTests(unittest.TestCase):
+    def test_bsa_triton_implementation_is_lazy_at_module_import(self):
+        root = Path(__file__).resolve().parents[1]
+        for relative in (
+            "LongCat_Video/longcat_video/modules/attention.py",
+            "LongCat_Video/longcat_video/modules/avatar/attention.py",
+        ):
+            source = (root / relative).read_text(encoding="utf-8")
+            tree = ast.parse(source)
+            top_level_imports = [
+                node.module or ""
+                for node in tree.body
+                if isinstance(node, ast.ImportFrom)
+            ]
+            self.assertNotIn("block_sparse_attention.bsa_interface", "\n".join(top_level_imports))
+            self.assertIn("def _load_bsa_attention", source)
+            self.assertIn("requires a compatible optional Triton installation", source)
+
     def test_attention_modes_include_optional_accelerators(self):
         self.assertEqual(
             ATTENTION_MODES,

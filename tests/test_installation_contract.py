@@ -26,18 +26,18 @@ class InstallationContractTests(unittest.TestCase):
         self.assertFalse(baseline["published_archive"]["has_node_list"])
         self.assertIn("loguru", baseline["published_archive"]["undeclared_startup_imports"])
 
-    def test_current_repository_analysis_reaches_real_avatar_pipeline(self):
+    def test_current_repository_has_a_healthy_startup_contract(self):
         analysis = inspect_installation_contract.inspect_repository(ROOT)
 
         self.assertIn(
             "LongCat_Video/longcat_video/pipeline_longcat_video_avatar.py",
             analysis["startup_sources"],
         )
-        self.assertEqual(analysis["undeclared_startup"], ["loguru", "triton", "typing-extensions"])
+        self.assertEqual(analysis["undeclared_startup"], [])
         self.assertIn("diffusers", analysis["declared_startup"])
         self.assertIn("torch", analysis["host_supplied_startup"])
         self.assertIn("audio-separator", analysis["optional_lazy"])
-        self.assertEqual(analysis["declared_python"], ">=3.9")
+        self.assertEqual(analysis["declared_python"], ">=3.10")
         self.assertTrue(analysis["python_310_syntax_sources"])
         self.assertTrue(all(not path.startswith("reference/") for path in analysis["startup_sources"]))
 
@@ -67,10 +67,10 @@ class InstallationContractTests(unittest.TestCase):
                 ["registerExtension", "nodeCreated", "loadedGraphNode", "addDOMWidget", "addWidget", "setDirtyCanvas", "apiURL", "queuePrompt"],
             )
 
-    def test_pre_fix_repository_keeps_missing_loguru_visible(self):
+    def test_fixed_repository_does_not_require_loguru(self):
         self.assertNotIn("loguru", requirement_names(ROOT / "requirements.txt"))
         analysis = inspect_installation_contract.inspect_repository(ROOT)
-        self.assertIn("loguru", analysis["undeclared_startup"])
+        self.assertNotIn("loguru", analysis["undeclared_startup"])
 
 
 if __name__ == "__main__":

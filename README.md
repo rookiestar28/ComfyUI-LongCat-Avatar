@@ -64,6 +64,7 @@ Use the Python environment that launches ComfyUI. The runtime path is CUDA-orien
 
 System prerequisites:
 
+- Python 3.10 or newer. ComfyUI Desktop's managed Python 3.12 is supported.
 - FFmpeg executable: required by `LongCat Avatar Vocal Extract` through `audio-separator`, and by video/audio mux helpers. This must be an `ffmpeg` command visible on the PATH used to launch ComfyUI; Python packages such as `imageio-ffmpeg` do not satisfy every subprocess lookup.
 
 Install examples:

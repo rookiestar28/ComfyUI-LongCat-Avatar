@@ -36,9 +36,11 @@ class DependencyContractTests(unittest.TestCase):
         self.assertFalse(requirement_names(ROOT / "requirements.txt") & forbidden)
 
     def test_optional_dependency_files_document_vocal_and_attention_paths(self):
+        default = requirement_names(ROOT / "requirements.txt")
         vocal = requirement_names(ROOT / "requirements-vocal.txt")
         self.assertIn("audio-separator", vocal)
         self.assertIn("onnxruntime", vocal)
+        self.assertLessEqual(vocal, default)
 
         acceleration_text = (ROOT / "requirements-acceleration.txt").read_text(encoding="utf-8")
         self.assertIn("flash-attn", acceleration_text)
@@ -61,7 +63,25 @@ class DependencyContractTests(unittest.TestCase):
         single_source = (ROOT / "LongCat_Video" / "run_demo_avatar_single_audio_to_video.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn("requires optional vocal separation dependencies", single_source)
+        self.assertIn("Reinstall this custom node's default dependencies", single_source)
+        self.assertNotIn("requirements-vocal.txt", single_source)
+
+    def test_pipeline_logging_uses_the_standard_library(self):
+        for path in (
+            ROOT / "LongCat_Video" / "longcat_video" / "pipeline_longcat_video.py",
+            ROOT / "LongCat_Video" / "longcat_video" / "pipeline_longcat_video_avatar.py",
+        ):
+            source = path.read_text(encoding="utf-8")
+            self.assertIn("import logging", source)
+            self.assertNotIn("import loguru", source)
+            self.assertNotIn("loguru.logger", source)
+
+        self.assertNotIn("loguru", requirement_names(ROOT / "LongCat_Video" / "requirements.txt"))
+
+    def test_package_entry_does_not_require_typing_extensions(self):
+        source = (ROOT / "__init__.py").read_text(encoding="utf-8")
+
+        self.assertNotIn("typing_extensions", source)
 
 
 if __name__ == "__main__":
