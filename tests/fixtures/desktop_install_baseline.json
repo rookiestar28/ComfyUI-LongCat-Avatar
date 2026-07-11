@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "published_archive": {
+    "version": "0.2.0",
+    "sha256_parts": [
+      "a3c27f33",
+      "c7fc7038",
+      "48dcbd7c",
+      "d33cddc8",
+      "a1111567",
+      "ef5ae4ed",
+      "2fc46dc1",
+      "6aab44bd"
+    ],
+    "url": "https://cdn.comfy.org/rookiestar/comfyui-longcat-avatar/0.2.0/node.zip",
+    "file_count": 102,
+    "has_node_list": false,
+    "declared_dependencies": [
+      "diffusers",
+      "einops",
+      "ftfy",
+      "imageio",
+      "imageio-ffmpeg",
+      "librosa",
+      "numpy",
+      "pillow",
+      "pyloudnorm",
+      "regex",
+      "safetensors",
+      "scipy",
+      "soundfile",
+      "tqdm",
+      "transformers"
+    ],
+    "undeclared_startup_imports": [
+      "loguru",
+      "triton",
+      "typing-extensions"
+    ],
+    "registry_dependencies": [],
+    "registry_comfy_nodes": null
+  },
+  "host_matrix": {
+    "desktop_0_9_4": {
+      "desktop": "0.9.4",
+      "core": "0.22.3",
+      "core_commit_parts": ["7c47f4db", "5b9bc8c8", "cc0923c7", "4392a111", "c858d539"],
+      "frontend": "1.43.18",
+      "frontend_commit_parts": ["6a207bb5", "2a887b1a", "70fbf654", "641ebc57", "710f97c7"],
+      "python": "3.12"
+    },
+    "reporter_core": {
+      "core": "0.27.1",
+      "core_commit_parts": ["c2638ce6", "c00e3426", "c48d56a7", "75bc46e9", "a8464094"],
+      "frontend": "1.45.20",
+      "frontend_commit_parts": ["7bd9f8b0", "d0b854cc", "b5a94762", "3468f36a", "392ea0ff"]
+    },
+    "core_head": {
+      "commit_parts": ["f3a36e74", "844893f3", "2f77f22d", "249d0886", "2805d8f4"]
+    },
+    "frontend_head": {
+      "commit_parts": ["b40fad0e", "755ddee5", "b09db3b9", "3566f7e0", "a9f6967f"],
+      "version": "1.48.2"
+    },
+    "desktop_head": {
+      "commit_parts": ["e2d964b7", "456cea84", "23c7b9d3", "371c6123", "13c06baa"],
+      "version": "0.9.4"
+    },
+    "manager_head": {
+      "commit_parts": ["194bcedc", "fc4a72e7", "679d6e70", "fdb0d4fc", "3b301d9d"]
+    }
+  },
+  "host_contracts": {
+    "core": {
+      "0.22.3": {
+        "comfy_entrypoint": true,
+        "latest_api": true
+      },
+      "0.27.1": {
+        "comfy_entrypoint": true,
+        "latest_api": true
+      },
+      "head": {
+        "comfy_entrypoint": true,
+        "latest_api": true
+      }
+    },
+    "frontend": {
+      "1.43.18": [
+        "registerExtension",
+        "nodeCreated",
+        "loadedGraphNode",
+        "addDOMWidget",
+        "addWidget",
+        "setDirtyCanvas",
+        "apiURL",
+        "queuePrompt"
+      ],
+      "1.45.20": [
+        "registerExtension",
+        "nodeCreated",
+        "loadedGraphNode",
+        "addDOMWidget",
+        "addWidget",
+        "setDirtyCanvas",
+        "apiURL",
+        "queuePrompt"
+      ],
+      "1.48.2": [
+        "registerExtension",
+        "nodeCreated",
+        "loadedGraphNode",
+        "addDOMWidget",
+        "addWidget",
+        "setDirtyCanvas",
+        "apiURL",
+        "queuePrompt"
+      ]
+    }
+  },
+  "official_sources": {
+    "custom_node_dependencies": "https://docs.comfy.org/development/core-concepts/dependencies",
+    "manager_node_inventory": "https://docs.comfy.org/custom-nodes/backend/manager",
+    "registry_specification": "https://docs.comfy.org/registry/specifications"
+  }
+}
