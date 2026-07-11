@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -9,7 +10,6 @@ from pathlib import Path
 
 
 EXPECTED_PACKAGE = "comfyui-longcat-avatar"
-EXPECTED_VERSION = "0.2.1"
 
 
 def evaluate_release(object_info, node_list, workflow):
@@ -28,7 +28,7 @@ def evaluate_release(object_info, node_list, workflow):
             node["type"]
             for node in workflow_nodes
             if node.get("properties", {}).get("cnr_id") != EXPECTED_PACKAGE
-            or node.get("properties", {}).get("ver") != EXPECTED_VERSION
+            or not re.fullmatch(r"\d+\.\d+\.\d+", str(node.get("properties", {}).get("ver", "")))
         }
     )
     return {

@@ -36,7 +36,6 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn("cnr_id", node["properties"])
             self.assertIn("ver", node["properties"])
             self.assertEqual(node["properties"]["cnr_id"], "comfyui-longcat-avatar")
-            self.assertEqual(node["properties"]["ver"], "0.2.1")
 
         for node in workflow["nodes"]:
             if node["type"].startswith("LongCat_"):

@@ -39,7 +39,6 @@ class RegistryMetadataTests(unittest.TestCase):
         text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
         self.assertEqual(toml_string(pyproject["project"]["name"]), EXPECTED_PACKAGE_NAME)
-        self.assertEqual(toml_string(pyproject["project"]["version"]), "0.2.1")
         self.assertEqual(toml_string(pyproject["project.urls"]["Repository"]), EXPECTED_REPOSITORY)
         self.assertEqual(toml_string(pyproject["tool.comfy"]["PublisherId"]), EXPECTED_PUBLISHER_ID)
         self.assertEqual(toml_string(pyproject["tool.comfy"]["DisplayName"]), "ComfyUI LongCat Avatar")

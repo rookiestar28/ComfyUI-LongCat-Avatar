@@ -8,8 +8,8 @@ class ReleaseSmokeTests(unittest.TestCase):
         node_list = {"LongCat_A": None, "LongCat_B": "description"}
         workflow = {
             "nodes": [
-                {"type": "LongCat_A", "properties": {"cnr_id": "comfyui-longcat-avatar", "ver": "0.2.1"}},
-                {"type": "LongCat_B", "properties": {"cnr_id": "comfyui-longcat-avatar", "ver": "0.2.1"}},
+                {"type": "LongCat_A", "properties": {"cnr_id": "comfyui-longcat-avatar", "ver": "1.2.3"}},
+                {"type": "LongCat_B", "properties": {"cnr_id": "comfyui-longcat-avatar", "ver": "1.2.3"}},
                 {"type": "LoadImage", "properties": {"cnr_id": "comfy-core"}},
             ]
         }

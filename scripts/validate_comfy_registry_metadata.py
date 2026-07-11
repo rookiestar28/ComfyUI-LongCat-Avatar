@@ -13,7 +13,6 @@ EXPECTED_PACKAGE_NAME = "comfyui-longcat-avatar"
 EXPECTED_PUBLISHER_ID = "rookiestar"
 EXPECTED_REPOSITORY = "https://github.com/rookiestar28/ComfyUI-LongCat-Avatar"
 EXPECTED_OWNER = "rookiestar28"
-EXPECTED_RELEASE_VERSION = "0.2.1"
 EXPECTED_REQUIRES_COMFYUI = ">=0.22.3"
 EXPECTED_NODE_IDS = {
     "LongCat_Video_SM_Audio",
@@ -156,8 +155,6 @@ def validate_pyproject(path: Path, *, require_finalized: bool) -> list[str]:
         errors.append("[project].name must not contain consecutive special characters.")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         errors.append("[project].version must use X.Y.Z semantic versioning.")
-    if version != EXPECTED_RELEASE_VERSION:
-        errors.append(f"[project].version must be the planned release {EXPECTED_RELEASE_VERSION}.")
     if "readme" not in project:
         errors.append("[project].readme is required for registry metadata.")
     if "requires-python" not in project:
@@ -253,7 +250,7 @@ def validate_node_list(path: Path) -> list[str]:
     return errors
 
 
-def validate_example_workflow(path: Path) -> list[str]:
+def validate_example_workflow(path: Path, *, expected_version: str) -> list[str]:
     if not path.is_file():
         return ["The public LongCat workflow is required."]
     try:
@@ -268,8 +265,8 @@ def validate_example_workflow(path: Path) -> list[str]:
         properties = node.get("properties", {})
         if properties.get("cnr_id") != EXPECTED_PACKAGE_NAME:
             errors.append(f"Workflow node {node.get('type')} must use cnr_id {EXPECTED_PACKAGE_NAME!r}.")
-        if properties.get("ver") != EXPECTED_RELEASE_VERSION:
-            errors.append(f"Workflow node {node.get('type')} must use ver {EXPECTED_RELEASE_VERSION!r}.")
+        if properties.get("ver") != expected_version:
+            errors.append(f"Workflow node {node.get('type')} must match package version {expected_version!r}.")
     text = path.read_text(encoding="utf-8")
     for forbidden in (".planning/", "reference/", ".sessions/", "/home/", "/mnt/"):
         if forbidden in text:
@@ -279,11 +276,19 @@ def validate_example_workflow(path: Path) -> list[str]:
 
 def validate_repository(root: Path, *, require_finalized: bool) -> list[str]:
     errors: list[str] = []
-    errors.extend(validate_pyproject(root / "pyproject.toml", require_finalized=require_finalized))
+    pyproject_path = root / "pyproject.toml"
+    pyproject = parse_simple_toml(pyproject_path)
+    package_version = toml_string(pyproject.get("project", {}).get("version"))
+    errors.extend(validate_pyproject(pyproject_path, require_finalized=require_finalized))
     errors.extend(validate_comfyignore(root / ".comfyignore"))
     errors.extend(validate_workflow(root / ".github" / "workflows" / "publish.yml"))
     errors.extend(validate_node_list(root / "node_list.json"))
-    errors.extend(validate_example_workflow(root / "example_workflows" / "longcat-avatar1.5.json"))
+    errors.extend(
+        validate_example_workflow(
+            root / "example_workflows" / "longcat-avatar1.5.json",
+            expected_version=package_version,
+        )
+    )
     return errors
 
 

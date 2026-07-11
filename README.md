@@ -13,7 +13,24 @@ This repository adapts the official Avatar 1.5 pipeline to ComfyUI. It focuses o
 
 ## Last Update
 
-A macOS inference branch, `macOS-MLX`, is now available for Apple Silicon MLX testing. If you have a suitable Mac, please try it and share feedback through GitHub issues or pull requests.
+<details>
+
+<summary><strong>Desktop installation and workflow reliability refreshed in 0.2.5</strong></summary>
+
+- Fixed fresh-install startup failures by removing the undeclared Loguru dependency and loading optional Triton-backed block-sparse attention only when selected.
+- Aligned Python, dependency, and ComfyUI compatibility metadata while preserving the host-managed PyTorch and CUDA stack.
+- Added a complete nine-node Registry inventory and versioned workflow attribution so missing workflows identify `comfyui-longcat-avatar` instead of an unknown pack.
+- Verified all nine nodes and the example workflow on ComfyUI Core 0.22.3 / Frontend 1.43.18 and Core 0.27.1 / Frontend 1.45.20.
+
+</details>
+
+<details>
+
+<summary><strong>Apple Silicon MLX testing branch</strong></summary>
+
+A macOS inference branch, `macOS-MLX`, is available for Apple Silicon MLX testing. If you have a suitable Mac, please try it and share feedback through GitHub issues or pull requests.
+
+</details>
 
 ## Table of Contents
 
