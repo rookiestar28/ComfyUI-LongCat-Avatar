@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "branch": "macOS-MLX",
+  "baseline_commit_parts": ["25ec7407", "e9f820e9", "12298dc3", "4d5f7355", "fd39e6ea"],
+  "merge_base_parts": ["6a41fdb7", "1e919b1c", "3d60ce7c", "239ae4ca", "cb2586a5"],
+  "host_matrix": {
+    "comfyui": {
+      "commit_parts": ["f3a36e74", "844893f3", "2f77f22d", "249d0886", "2805d8f4"],
+      "reporter_core": "0.27.1"
+    },
+    "frontend": {
+      "commit_parts": ["b40fad0e", "755ddee5", "b09db3b9", "3566f7e0", "a9f6967f"],
+      "reporter_frontend": "1.45.20"
+    },
+    "desktop": {
+      "commit_parts": ["e2d964b7", "456cea84", "23c7b9d3", "371c6123", "13c06baa"],
+      "desktop": "0.9.4",
+      "bundled_core": "0.22.3",
+      "bundled_frontend": "1.43.18",
+      "python": "3.12"
+    },
+    "manager": {
+      "commit_parts": ["194bcedc", "fc4a72e7", "679d6e70", "fdb0d4fc", "3b301d9d"]
+    }
+  },
+  "registered_node_ids": [
+    "LongCat_Video_SM_Audio",
+    "LongCat_Video_SM_AudioCrop",
+    "LongCat_Video_SM_AudioWindow",
+    "LongCat_Video_SM_Encode",
+    "LongCat_Video_SM_MLXGenerate",
+    "LongCat_Video_SM_Model",
+    "LongCat_Video_SM_Sampler",
+    "LongCat_Video_SM_Vocal",
+    "LongCat_Video_SM_VocalModel",
+    "LongCat_Video_SM_WhisperModel"
+  ],
+  "workflow_node_ids": [
+    "LongCat_Video_SM_Audio",
+    "LongCat_Video_SM_AudioCrop",
+    "LongCat_Video_SM_Encode",
+    "LongCat_Video_SM_Model",
+    "LongCat_Video_SM_Sampler",
+    "LongCat_Video_SM_Vocal",
+    "LongCat_Video_SM_VocalModel",
+    "LongCat_Video_SM_WhisperModel"
+  ],
+  "registered_only_node_ids": [
+    "LongCat_Video_SM_AudioWindow",
+    "LongCat_Video_SM_MLXGenerate"
+  ],
+  "expected_broken_contract": {
+    "mandatory_undeclared": [
+      "loguru",
+      "typing-extensions"
+    ],
+    "guarded_optional": [
+      "triton"
+    ],
+    "declared_python": ">=3.9",
+    "required_python_floor": "3.10",
+    "node_list_present": false,
+    "workflow_provenance_complete": false,
+    "dependency_metadata": "dynamic",
+    "requires_comfyui": "",
+    "readme_selects_branch": false,
+    "publish_ref_guarded": false
+  }
+}

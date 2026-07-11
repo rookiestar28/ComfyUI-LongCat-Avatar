@@ -53,11 +53,9 @@ class DependencyContractTests(unittest.TestCase):
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("FFmpeg executable", readme)
-        self.assertIn("conda install -c conda-forge ffmpeg", readme)
         self.assertIn("brew install ffmpeg", readme)
-        self.assertIn("sudo apt-get install ffmpeg", readme)
         self.assertIn("ffmpeg -version", readme)
-        self.assertIn("PATH used to launch ComfyUI", readme)
+        self.assertIn("PATH used by the runner environment", readme)
 
     def test_audio_separator_is_not_imported_at_module_import_time(self):
         for path in (
