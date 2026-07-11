@@ -288,10 +288,12 @@ def inspect_repository(root: Path) -> dict:
     readme_selects_branch = bool(
         re.search(r"git clone[^\n]*(?:--branch|-b)\s+macOS-MLX(?:\s|$)", readme)
     )
-    publish_ref_guarded = (
-        "refs/heads/main" in publish_workflow
-        and "refs/heads/master" in publish_workflow
-        and "github.ref" in publish_workflow
+    publish_ref_guarded = bool(
+        re.search(
+            r"(?m)^\s*if:\s*\$\{\{\s*github\.repository_owner == 'rookiestar28'\s*&&\s*"
+            r"\(github\.ref == 'refs/heads/main'\s*\|\|\s*github\.ref == 'refs/heads/master'\)\s*}}\s*$",
+            publish_workflow,
+        )
     )
 
     python_broken = declared_python == ">=3.9" and required_floor == "3.10"

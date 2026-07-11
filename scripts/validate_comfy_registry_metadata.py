@@ -48,6 +48,10 @@ FORBIDDEN_DEFAULT_DEPENDENCIES = {
     "mlx",
 }
 PINNED_PUBLISH_ACTION_RE = re.compile(r"Comfy-Org/publish-node-action@[0-9a-f]{40}")
+PUBLISH_JOB_GUARD_RE = re.compile(
+    r"(?m)^\s*if:\s*\$\{\{\s*github\.repository_owner == 'rookiestar28'\s*&&\s*"
+    r"\(github\.ref == 'refs/heads/main'\s*\|\|\s*github\.ref == 'refs/heads/master'\)\s*}}\s*$"
+)
 
 
 def _strip_inline_comment(line: str) -> str:
@@ -240,6 +244,10 @@ def validate_publish_workflow(path: Path) -> list[str]:
         errors.append("Publish workflow must use the REGISTRY_ACCESS_TOKEN secret.")
     if f"github.repository_owner == '{EXPECTED_OWNER}'" not in text:
         errors.append("Publish workflow must gate execution to the expected repository owner.")
+    if not PUBLISH_JOB_GUARD_RE.search(text):
+        errors.append("Publish workflow must allow only explicit main/master refs, including manual dispatch.")
+    if "github.ref != 'refs/heads/macOS-MLX'" in text:
+        errors.append("Publish workflow must use an allowlist rather than a macOS branch denylist.")
     if "--require-finalized" not in text:
         errors.append("Publish workflow must run finalized metadata validation.")
     if not PINNED_PUBLISH_ACTION_RE.search(text):

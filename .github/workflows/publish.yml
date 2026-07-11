@@ -16,7 +16,8 @@ jobs:
   publish-node:
     name: Publish Custom Node to Registry
     runs-on: ubuntu-latest
-    if: ${{ github.repository_owner == 'rookiestar28' }}
+    # CRITICAL: manual dispatch must never publish the independent macOS branch.
+    if: ${{ github.repository_owner == 'rookiestar28' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
     permissions:
       contents: read
     steps:

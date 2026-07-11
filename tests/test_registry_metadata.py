@@ -2,6 +2,7 @@ import json
 import re
 import tomllib
 import unittest
+import tempfile
 from pathlib import Path
 
 from scripts.validate_comfy_registry_metadata import (
@@ -12,6 +13,7 @@ from scripts.validate_comfy_registry_metadata import (
     parse_simple_toml,
     toml_string,
     validate_repository,
+    validate_publish_workflow,
 )
 
 
@@ -109,6 +111,24 @@ class RegistryMetadataTests(unittest.TestCase):
         self.assertIn("--require-finalized", workflow)
         self.assertRegex(workflow, PINNED_PUBLISH_ACTION_RE)
         self.assertNotIn("Comfy-Org/publish-node-action@main", workflow)
+        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("github.ref == 'refs/heads/master'", workflow)
+        self.assertNotIn("github.ref != 'refs/heads/macOS-MLX'", workflow)
+
+    def test_publish_validator_rejects_comment_only_ref_allowlist(self):
+        workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+        unsafe = workflow.replace(
+            "if: ${{ github.repository_owner == 'rookiestar28' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}",
+            "if: ${{ github.repository_owner == 'rookiestar28' }}\n"
+            "    # github.ref == 'refs/heads/main'; github.ref == 'refs/heads/master'",
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "publish.yml"
+            path.write_text(unsafe, encoding="utf-8")
+
+            errors = validate_publish_workflow(path)
+
+        self.assertTrue(any("main/master refs" in error for error in errors))
 
 
 if __name__ == "__main__":
