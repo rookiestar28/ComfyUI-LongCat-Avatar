@@ -27,6 +27,23 @@ def input_by_name(node, name):
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_longcat_nodes_are_attributed_to_the_release_package(self):
+        workflow = load_workflow()
+        custom_nodes = [node for node in workflow["nodes"] if node["type"].startswith("LongCat_")]
+
+        self.assertTrue(custom_nodes)
+        for node in custom_nodes:
+            self.assertIn("cnr_id", node["properties"])
+            self.assertIn("ver", node["properties"])
+            self.assertEqual(node["properties"]["cnr_id"], "comfyui-longcat-avatar")
+            self.assertEqual(node["properties"]["ver"], "0.2.1")
+
+        for node in workflow["nodes"]:
+            if node["type"].startswith("LongCat_"):
+                continue
+            if "cnr_id" in node.get("properties", {}):
+                self.assertEqual(node["properties"]["cnr_id"], "comfy-core")
+
     def test_example_workflow_uses_supported_longcat_nodes(self):
         workflow_nodes = nodes_by_type(load_workflow())
 

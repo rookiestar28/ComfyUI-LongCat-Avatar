@@ -29,7 +29,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Model"
+        "Node name for S&R": "LongCat_Video_SM_Model",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.2.1"
       },
       "widgets_values": [
         "official_sharded",
@@ -91,7 +93,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Sampler"
+        "Node name for S&R": "LongCat_Video_SM_Sampler",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.2.1"
       },
       "widgets_values": [
         "ai2v",
@@ -219,7 +223,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Encode"
+        "Node name for S&R": "LongCat_Video_SM_Encode",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.2.1"
       },
       "widgets_values": [
         "",
@@ -378,7 +384,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Audio"
+        "Node name for S&R": "LongCat_Video_SM_Audio",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.2.1"
       },
       "widgets_values": [
         25,
@@ -435,7 +443,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_WhisperModel"
+        "Node name for S&R": "LongCat_Video_SM_WhisperModel",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.2.1"
       },
       "widgets_values": [
         "whisper-large-v3.safetensors"
@@ -466,7 +476,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_VocalModel"
+        "Node name for S&R": "LongCat_Video_SM_VocalModel",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.2.1"
       },
       "widgets_values": [
         "Kim_Vocal_2.onnx"
@@ -514,7 +526,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_Vocal"
+        "Node name for S&R": "LongCat_Video_SM_Vocal",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.2.1"
       },
       "widgets_values": []
     },
@@ -603,7 +617,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LongCat_Video_SM_AudioCrop"
+        "Node name for S&R": "LongCat_Video_SM_AudioCrop",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.2.1"
       },
       "widgets_values": [
         "0:27",

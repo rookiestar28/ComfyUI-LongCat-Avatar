@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import ast
+import json
 import re
 import sys
 from pathlib import Path
@@ -11,6 +13,19 @@ EXPECTED_PACKAGE_NAME = "comfyui-longcat-avatar"
 EXPECTED_PUBLISHER_ID = "rookiestar"
 EXPECTED_REPOSITORY = "https://github.com/rookiestar28/ComfyUI-LongCat-Avatar"
 EXPECTED_OWNER = "rookiestar28"
+EXPECTED_RELEASE_VERSION = "0.2.1"
+EXPECTED_REQUIRES_COMFYUI = ">=0.22.3"
+EXPECTED_NODE_IDS = {
+    "LongCat_Video_SM_Audio",
+    "LongCat_Video_SM_AudioCrop",
+    "LongCat_Video_SM_AudioWindow",
+    "LongCat_Video_SM_Encode",
+    "LongCat_Video_SM_Model",
+    "LongCat_Video_SM_Sampler",
+    "LongCat_Video_SM_Vocal",
+    "LongCat_Video_SM_VocalModel",
+    "LongCat_Video_SM_WhisperModel",
+}
 PINNED_PUBLISH_ACTION_RE = re.compile(r"Comfy-Org/publish-node-action@[0-9a-f]{40}")
 
 
@@ -44,7 +59,8 @@ def _strip_inline_comment(line: str) -> str:
 def parse_simple_toml(path: Path) -> dict[str, dict[str, str]]:
     sections: dict[str, dict[str, str]] = {"": {}}
     current = ""
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    lines = iter(path.read_text(encoding="utf-8").splitlines())
+    for raw_line in lines:
         line = _strip_inline_comment(raw_line)
         if not line:
             continue
@@ -55,6 +71,15 @@ def parse_simple_toml(path: Path) -> dict[str, dict[str, str]]:
         if "=" not in line:
             continue
         key, value = line.split("=", 1)
+        if value.strip().startswith("["):
+            depth = value.count("[") - value.count("]")
+            while depth > 0:
+                try:
+                    continuation = _strip_inline_comment(next(lines))
+                except StopIteration:
+                    break
+                value += "\n" + continuation
+                depth += continuation.count("[") - continuation.count("]")
         sections[current][key.strip()] = value.strip()
     return sections
 
@@ -75,6 +100,36 @@ def toml_file_reference(raw: str | None) -> str:
     return match.group(1) if match else ""
 
 
+def toml_array(raw: str | None) -> list[str]:
+    if raw is None:
+        return []
+    try:
+        value = ast.literal_eval(raw)
+    except (SyntaxError, ValueError):
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        return []
+    return value
+
+
+def normalize_requirement(raw: str) -> str:
+    value = raw.split("#", 1)[0].strip()
+    match = re.fullmatch(r"([A-Za-z0-9_.-]+)(.*)", value)
+    if not match:
+        return ""
+    name = match.group(1).lower().replace("_", "-").replace(".", "-")
+    suffix = re.sub(r"\s+", "", match.group(2))
+    return name + suffix
+
+
+def requirements_from_file(path: Path) -> list[str]:
+    return [
+        normalized
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if (normalized := normalize_requirement(line))
+    ]
+
+
 def validate_pyproject(path: Path, *, require_finalized: bool) -> list[str]:
     errors: list[str] = []
     text = path.read_text(encoding="utf-8")
@@ -82,7 +137,6 @@ def validate_pyproject(path: Path, *, require_finalized: bool) -> list[str]:
     project = data.get("project", {})
     urls = data.get("project.urls", {})
     comfy = data.get("tool.comfy", {})
-    dynamic = data.get("tool.setuptools.dynamic", {})
 
     name = toml_string(project.get("name"))
     version = toml_string(project.get("version"))
@@ -90,7 +144,9 @@ def validate_pyproject(path: Path, *, require_finalized: bool) -> list[str]:
     publisher_id = toml_string(comfy.get("PublisherId"))
     display_name = toml_string(comfy.get("DisplayName"))
     icon = toml_string(comfy.get("Icon"))
+    requires_comfyui = toml_string(comfy.get("requires-comfyui"))
     license_file = toml_file_reference(project.get("license"))
+    dependencies = toml_array(project.get("dependencies"))
 
     if name != EXPECTED_PACKAGE_NAME:
         errors.append(f"[project].name must be {EXPECTED_PACKAGE_NAME!r}.")
@@ -100,18 +156,30 @@ def validate_pyproject(path: Path, *, require_finalized: bool) -> list[str]:
         errors.append("[project].name must not contain consecutive special characters.")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         errors.append("[project].version must use X.Y.Z semantic versioning.")
+    if version != EXPECTED_RELEASE_VERSION:
+        errors.append(f"[project].version must be the planned release {EXPECTED_RELEASE_VERSION}.")
     if "readme" not in project:
         errors.append("[project].readme is required for registry metadata.")
     if "requires-python" not in project:
         errors.append("[project].requires-python is required for registry metadata.")
     if not license_file or not (path.parent / license_file).is_file():
         errors.append("[project].license must point to an existing LICENSE file.")
-    if dynamic.get("dependencies") != '{file = ["requirements.txt"]}':
-        errors.append('[tool.setuptools.dynamic].dependencies must read from "requirements.txt".')
+    if not dependencies:
+        errors.append("[project].dependencies must be an explicit non-empty array.")
+    if "dependencies" in toml_array(project.get("dynamic")) or "[tool.setuptools.dynamic]" in text:
+        errors.append("Registry dependencies must not use setuptools dynamic metadata.")
+    normalized_project = [normalize_requirement(item) for item in dependencies]
+    normalized_requirements = requirements_from_file(path.parent / "requirements.txt")
+    if sorted(normalized_project) != sorted(normalized_requirements):
+        errors.append("[project].dependencies must exactly match root requirements.txt.")
+    if any("@" in item or "://" in item for item in dependencies):
+        errors.append("[project].dependencies must not contain direct URL or VCS requirements.")
     if publisher_id != EXPECTED_PUBLISHER_ID:
         errors.append(f"[tool.comfy].PublisherId must be {EXPECTED_PUBLISHER_ID!r}.")
     if not display_name:
         errors.append("[tool.comfy].DisplayName must be set.")
+    if requires_comfyui != EXPECTED_REQUIRES_COMFYUI:
+        errors.append(f"[tool.comfy].requires-comfyui must be {EXPECTED_REQUIRES_COMFYUI!r}.")
     if repository != EXPECTED_REPOSITORY:
         errors.append(f"[project.urls].Repository must be {EXPECTED_REPOSITORY!r}.")
     if icon and not re.match(r"https?://", icon) and not (path.parent / icon).is_file():
@@ -164,11 +232,58 @@ def validate_workflow(path: Path) -> list[str]:
     return errors
 
 
+def validate_node_list(path: Path) -> list[str]:
+    if not path.is_file():
+        return ["node_list.json is required for V3 Registry node discovery."]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return [f"node_list.json must be valid UTF-8 JSON: {exc}"]
+    if not isinstance(data, dict):
+        return ["node_list.json must be a JSON object keyed by node id."]
+    errors = []
+    actual = set(data)
+    if actual != EXPECTED_NODE_IDS:
+        errors.append(
+            "node_list.json ids must exactly match the nine V3 nodes; "
+            f"missing={sorted(EXPECTED_NODE_IDS - actual)}, extra={sorted(actual - EXPECTED_NODE_IDS)}."
+        )
+    if any(value is not None and not isinstance(value, str) for value in data.values()):
+        errors.append("node_list.json descriptions must be strings or null.")
+    return errors
+
+
+def validate_example_workflow(path: Path) -> list[str]:
+    if not path.is_file():
+        return ["The public LongCat workflow is required."]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return [f"The public LongCat workflow must be valid UTF-8 JSON: {exc}"]
+    errors = []
+    custom_nodes = [node for node in data.get("nodes", []) if str(node.get("type", "")).startswith("LongCat_")]
+    if not custom_nodes:
+        errors.append("The public workflow must contain LongCat nodes.")
+    for node in custom_nodes:
+        properties = node.get("properties", {})
+        if properties.get("cnr_id") != EXPECTED_PACKAGE_NAME:
+            errors.append(f"Workflow node {node.get('type')} must use cnr_id {EXPECTED_PACKAGE_NAME!r}.")
+        if properties.get("ver") != EXPECTED_RELEASE_VERSION:
+            errors.append(f"Workflow node {node.get('type')} must use ver {EXPECTED_RELEASE_VERSION!r}.")
+    text = path.read_text(encoding="utf-8")
+    for forbidden in (".planning/", "reference/", ".sessions/", "/home/", "/mnt/"):
+        if forbidden in text:
+            errors.append(f"Public workflow contains forbidden internal path marker: {forbidden}")
+    return errors
+
+
 def validate_repository(root: Path, *, require_finalized: bool) -> list[str]:
     errors: list[str] = []
     errors.extend(validate_pyproject(root / "pyproject.toml", require_finalized=require_finalized))
     errors.extend(validate_comfyignore(root / ".comfyignore"))
     errors.extend(validate_workflow(root / ".github" / "workflows" / "publish.yml"))
+    errors.extend(validate_node_list(root / "node_list.json"))
+    errors.extend(validate_example_workflow(root / "example_workflows" / "longcat-avatar1.5.json"))
     return errors
 
 

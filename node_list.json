@@ -1,0 +1,11 @@
+{
+  "LongCat_Video_SM_Audio": "Prepare audio conditioning for LongCat Avatar generation.",
+  "LongCat_Video_SM_AudioCrop": "Crop an audio input for LongCat Avatar workflows.",
+  "LongCat_Video_SM_AudioWindow": "Select a continuation window from LongCat Avatar audio conditioning.",
+  "LongCat_Video_SM_Encode": "Encode text conditioning for LongCat Avatar generation.",
+  "LongCat_Video_SM_Model": "Load the LongCat Video Avatar model components.",
+  "LongCat_Video_SM_Sampler": "Generate an audio-driven LongCat Avatar video.",
+  "LongCat_Video_SM_Vocal": "Extract a vocal track for LongCat Avatar audio conditioning.",
+  "LongCat_Video_SM_VocalModel": "Load the vocal separation model used by LongCat Avatar.",
+  "LongCat_Video_SM_WhisperModel": "Load the Whisper audio encoder used by LongCat Avatar."
+}
