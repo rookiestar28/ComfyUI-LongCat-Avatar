@@ -14,11 +14,22 @@ from ..attention_ops import (
     sage_attention_3,
     warn_attention_fallback,
 )
-from ...block_sparse_attention.bsa_interface import flash_attn_bsa_3d
 from ...context_parallel.ulysses_wrapper import ulysses_wrapper
 from ...audio_process.torch_utils import get_attn_map_with_target
 from .rope_3d import RotaryPositionalEmbedding1D
 from ...context_parallel import context_parallel_util
+
+
+def _load_bsa_attention():
+    # IMPORTANT: keep Triton behind this use-site boundary; ComfyUI startup must not import it.
+    try:
+        from ...block_sparse_attention.bsa_interface import flash_attn_bsa_3d
+    except (ImportError, OSError) as exc:
+        raise RuntimeError(
+            "Block-sparse attention requires a compatible optional Triton/CUDA installation. "
+            "Disable BSA or install a Triton build compatible with the ComfyUI Python environment."
+        ) from exc
+    return flash_attn_bsa_3d
 
 
 def normalize_and_scale(column, source_range, target_range, epsilon=1e-8):
@@ -86,7 +97,7 @@ class Attention(nn.Module):
             Tk = SKV // (H * W)
             latent_shape_q = (Tq, H, W)
             latent_shape_k = (Tk, H, W)
-            x = flash_attn_bsa_3d(q, k, v, latent_shape_q, latent_shape_k, **self.bsa_params)
+            x = _load_bsa_attention()(q, k, v, latent_shape_q, latent_shape_k, **self.bsa_params)
         elif self.enable_sageattn3:
             # IMPORTANT: optional SageAttention kernels must stay lazy; many ComfyUI installs lack the wheel.
             x = sage_attention_3(q, k, v)

@@ -15,8 +15,19 @@ from .attention_ops import (
     sdpa_attention as _sdpa_attention,
     warn_attention_fallback,
 )
-from ..block_sparse_attention.bsa_interface import flash_attn_bsa_3d
 from ..context_parallel.ulysses_wrapper import ulysses_wrapper
+
+
+def _load_bsa_attention():
+    # IMPORTANT: keep Triton behind this use-site boundary; ComfyUI startup must not import it.
+    try:
+        from ..block_sparse_attention.bsa_interface import flash_attn_bsa_3d
+    except (ImportError, OSError) as exc:
+        raise RuntimeError(
+            "Block-sparse attention requires a compatible optional Triton/CUDA installation. "
+            "Disable BSA or install a Triton build compatible with the ComfyUI Python environment."
+        ) from exc
+    return flash_attn_bsa_3d
 
 
 def _sdpa_varlen_attention(q, k, v, query_seqlen, kv_seqlen):
@@ -93,7 +104,7 @@ class Attention(nn.Module):
             Tk = SKV // (H * W)
             latent_shape_q = (Tq, H, W)
             latent_shape_k = (Tk, H, W)
-            x = flash_attn_bsa_3d(q, k, v, latent_shape_q, latent_shape_k, **self.bsa_params)
+            x = _load_bsa_attention()(q, k, v, latent_shape_q, latent_shape_k, **self.bsa_params)
         elif self.enable_sageattn3:
             # IMPORTANT: optional SageAttention kernels must stay lazy; many ComfyUI installs lack the wheel.
             x = sage_attention_3(q, k, v)

@@ -1,9 +1,9 @@
 from typing import Any, Dict, List, Optional, Union, Literal
 
 import gc
+import logging
 import math
 import torch
-import loguru
 import numpy as np
 import torch.nn.functional as F
 from tqdm import tqdm
@@ -21,6 +21,9 @@ from longcat_video.utils.bukcet_config import get_bucket_config
 import ftfy
 import regex as re
 import html
+
+
+logger = logging.getLogger(__name__)
 
 
 def torch_gc():
@@ -472,7 +475,7 @@ class LongCatVideoPipeline:
         )
 
         if num_frames % self.vae_scale_factor_temporal != 1:
-            loguru.logger.warning(
+            logger.warning(
                 f"`num_frames - 1` has to be divisible by {self.vae_scale_factor_temporal}. Rounding to the nearest number."
             )
             num_frames = num_frames // self.vae_scale_factor_temporal * self.vae_scale_factor_temporal + 1
@@ -684,7 +687,7 @@ class LongCatVideoPipeline:
         )
 
         if num_frames % self.vae_scale_factor_temporal != 1:
-            loguru.logger.warning(
+            logger.warning(
                 f"`num_frames - 1` has to be divisible by {self.vae_scale_factor_temporal}. Rounding to the nearest number."
             )
             num_frames = num_frames // self.vae_scale_factor_temporal * self.vae_scale_factor_temporal + 1
@@ -922,7 +925,7 @@ class LongCatVideoPipeline:
         )
 
         if num_frames % self.vae_scale_factor_temporal != 1:
-            loguru.logger.warning(
+            logger.warning(
                 f"`num_frames - 1` has to be divisible by {self.vae_scale_factor_temporal}. Rounding to the nearest number."
             )
             num_frames = num_frames // self.vae_scale_factor_temporal * self.vae_scale_factor_temporal + 1

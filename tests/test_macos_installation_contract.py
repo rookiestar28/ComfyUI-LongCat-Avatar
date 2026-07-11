@@ -25,30 +25,29 @@ def joined_hash(parts: list[str]) -> str:
 
 
 class MacosInstallationContractTests(unittest.TestCase):
-    def test_broken_baseline_matches_content_free_fixture(self):
-        result = run_inspector("--expect", "broken")
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
+    def test_source_pinned_broken_baseline_is_retained(self):
         baseline = json.loads(FIXTURE.read_text(encoding="utf-8"))
         expected = baseline["expected_broken_contract"]
 
-        self.assertEqual(report["startup"]["mandatory_undeclared"], expected["mandatory_undeclared"])
-        self.assertEqual(report["startup"]["guarded_optional"], expected["guarded_optional"])
-        self.assertEqual(report["python"]["declared"], expected["declared_python"])
-        self.assertEqual(report["python"]["required_floor"], expected["required_python_floor"])
-        self.assertEqual(report["nodes"]["registered"], baseline["registered_node_ids"])
-        self.assertEqual(report["nodes"]["workflow"], baseline["workflow_node_ids"])
-        self.assertEqual(report["nodes"]["registered_only"], baseline["registered_only_node_ids"])
-        self.assertEqual(report["package"]["node_list_present"], expected["node_list_present"])
-        self.assertEqual(
-            report["workflow"]["provenance_complete"],
-            expected["workflow_provenance_complete"],
-        )
-        self.assertEqual(report["package"]["dependency_metadata"], expected["dependency_metadata"])
-        self.assertEqual(report["package"]["requires_comfyui"], expected["requires_comfyui"])
-        self.assertEqual(report["docs"]["readme_selects_branch"], expected["readme_selects_branch"])
-        self.assertEqual(report["distribution"]["publish_ref_guarded"], expected["publish_ref_guarded"])
+        self.assertEqual(expected["mandatory_undeclared"], ["loguru", "typing-extensions"])
+        self.assertEqual(expected["guarded_optional"], ["triton"])
+        self.assertEqual(expected["declared_python"], ">=3.9")
+        self.assertFalse(expected["node_list_present"])
+        self.assertFalse(expected["workflow_provenance_complete"])
+        self.assertFalse(expected["readme_selects_branch"])
+        self.assertFalse(expected["publish_ref_guarded"])
+
+    def test_current_startup_contract_is_healthy(self):
+        result = run_inspector("--expect", "startup-healthy")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertFalse(report["startup"]["broken"])
+        self.assertEqual(report["startup"]["mandatory_undeclared"], [])
+        self.assertEqual(report["startup"]["guarded_optional"], [])
+        self.assertFalse(report["python"]["broken"])
+        self.assertEqual(report["python"]["declared"], ">=3.10")
+        self.assertEqual(report["nodes"]["registered"], json.loads(FIXTURE.read_text(encoding="utf-8"))["registered_node_ids"])
 
     def test_healthy_expectation_rejects_the_known_broken_baseline(self):
         result = run_inspector("--expect", "healthy")
@@ -56,7 +55,7 @@ class MacosInstallationContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         report = json.loads(result.stdout)
         self.assertFalse(report["healthy"])
-        self.assertTrue(report["startup"]["broken"])
+        self.assertFalse(report["startup"]["broken"])
         self.assertTrue(report["package"]["broken"])
         self.assertTrue(report["distribution"]["broken"])
 

@@ -93,7 +93,7 @@ class QualityGateContractTests(unittest.TestCase):
         ruff = pyproject["tool"]["ruff"]
         lint = ruff["lint"]
 
-        self.assertEqual(ruff["target-version"], "py39")
+        self.assertEqual(ruff["target-version"], "py310")
         self.assertIn("LongCat_Video/longcat_video", ruff["extend-exclude"])
         self.assertIn("reference", ruff["extend-exclude"])
         self.assertIn("E722", lint["select"])

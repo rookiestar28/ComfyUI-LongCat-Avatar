@@ -8,7 +8,7 @@ description = "ComfyUI custom nodes for LongCat Video Avatar 1.5 audio-driven hu
 version = "0.2.0"
 license = {file = "LICENSE"}
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [{name = "rookiestar28"}]
 dynamic = ["dependencies"]
 classifiers = [
@@ -31,7 +31,7 @@ DisplayName = "ComfyUI LongCat Avatar"
 Icon = "LongCat_Video/assets/longcat-video_logo.svg"
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py310"
 line-length = 120
 extend-exclude = [
     ".planning",

@@ -31,9 +31,28 @@ class DependencyContractTests(unittest.TestCase):
             "openai",
             "pyarrow",
             "tritonserverclient",
+            "triton",
+            "loguru",
+            "typing-extensions",
         }
 
         self.assertFalse(requirement_names(ROOT / "requirements.txt") & forbidden)
+
+    def test_startup_uses_stdlib_logging_and_no_typing_extensions(self):
+        for relative_path in (
+            "LongCat_Video/longcat_video/pipeline_longcat_video.py",
+            "LongCat_Video/longcat_video/pipeline_longcat_video_avatar.py",
+        ):
+            source = (ROOT / relative_path).read_text(encoding="utf-8")
+            self.assertIn("import logging", source)
+            self.assertIn("logger = logging.getLogger(__name__)", source)
+            self.assertIn("logger.warning(", source)
+            self.assertNotIn("import loguru", source)
+            self.assertNotIn("loguru.logger", source)
+
+        extension_source = (ROOT / "__init__.py").read_text(encoding="utf-8")
+        self.assertNotIn("typing_extensions", extension_source)
+        self.assertNotIn("@override", extension_source)
 
     def test_default_requirements_include_exposed_node_runtime_dependencies(self):
         default = requirement_names(ROOT / "requirements.txt")
@@ -91,6 +110,19 @@ class DependencyContractTests(unittest.TestCase):
 
         self.assertIn("macOS/MPS must be able to import ComfyUI nodes without Triton", source)
         self.assertIn("Use the SDPA attention backend on macOS MPS", source)
+
+    def test_block_sparse_attention_is_loaded_only_at_use_site(self):
+        for path in (
+            ROOT / "LongCat_Video" / "longcat_video" / "modules" / "attention.py",
+            ROOT / "LongCat_Video" / "longcat_video" / "modules" / "avatar" / "attention.py",
+        ):
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source)
+            for node in tree.body:
+                if isinstance(node, ast.ImportFrom):
+                    self.assertNotIn("block_sparse_attention", node.module or "")
+            self.assertIn("def _load_bsa_attention():", source)
+            self.assertIn("_load_bsa_attention()(", source)
 
 
 if __name__ == "__main__":

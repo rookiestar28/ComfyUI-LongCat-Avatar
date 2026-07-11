@@ -2,9 +2,9 @@ import os
 from typing import Any, Dict, List, Optional, Union, Literal
 
 import gc
+import logging
 import math
 import torch
-import loguru
 import numpy as np
 from einops import rearrange
 import torch.nn.functional as F
@@ -33,6 +33,9 @@ import scipy.signal as ss
 import pyloudnorm as pyln
 from diffusers.image_processor import is_valid_image, is_valid_image_imagelist
 import warnings
+
+
+logger = logging.getLogger(__name__)
 
 
 def torch_gc(device="cuda"):
@@ -909,7 +912,7 @@ class LongCatVideoAvatarPipeline:
         # )
 
         if num_frames % self.vae_scale_factor_temporal != 1:
-            loguru.logger.warning(
+            logger.warning(
                 f"`num_frames - 1` has to be divisible by {self.vae_scale_factor_temporal}. Rounding to the nearest number."
             )
             num_frames = num_frames // self.vae_scale_factor_temporal * self.vae_scale_factor_temporal + 1
@@ -1168,7 +1171,7 @@ class LongCatVideoAvatarPipeline:
             raise ValueError(f"Unsupported resize_mode {resize_mode}, and you can only choose from [default, crop]")
 
         if num_frames % self.vae_scale_factor_temporal != 1:
-            loguru.logger.warning(
+            logger.warning(
                 f"`num_frames - 1` has to be divisible by {self.vae_scale_factor_temporal}. Rounding to the nearest number."
             )
             num_frames = num_frames // self.vae_scale_factor_temporal * self.vae_scale_factor_temporal + 1
@@ -1495,7 +1498,7 @@ class LongCatVideoAvatarPipeline:
             raise ValueError(f"Unsupported resize_mode {resize_mode}, and you can choose from [default, crop]")
 
         if num_frames % self.vae_scale_factor_temporal != 1:
-            loguru.logger.warning(
+            logger.warning(
                 f"`num_frames - 1` has to be divisible by {self.vae_scale_factor_temporal}. Rounding to the nearest number."
             )
             num_frames = num_frames // self.vae_scale_factor_temporal * self.vae_scale_factor_temporal + 1
