@@ -270,7 +270,7 @@
         "Node name for S&R": "LoadImage"
       },
       "widgets_values": [
-        "xjxw7l.jpg",
+        "",
         "image"
       ]
     },
@@ -337,7 +337,7 @@
         "Node name for S&R": "LoadAudio"
       },
       "widgets_values": [
-        "非鳥.MP3",
+        "",
         null,
         null
       ]

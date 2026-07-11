@@ -29,6 +29,7 @@ A macOS inference branch, `macOS-MLX`, is now available for Apple Silicon MLX te
 - [Audio Conditioning And Dual-Person Mode](#audio-conditioning-and-dual-person-mode)
 - [Generation Controls](#generation-controls)
 - [Avatar 1.5 Usage Tips](#avatar-15-usage-tips)
+- [Troubleshooting Desktop Installation](#troubleshooting-desktop-installation)
 - [License](#license)
 
 ## Feature Status
@@ -352,6 +353,12 @@ Alternate scheduler controls are not exposed. Reference-wrapper scheduler names 
 | Avatar version | This ComfyUI package supports Avatar 1.5 only. Avatar 1.5 uses Whisper-large-v3 audio conditioning; Avatar 1.0/Wav2Vec2 is not a supported runtime path in this repo. |
 | Distill inference | Avatar 1.5 requires the DMD/distill LoRA. When the DMD LoRA is active, the effective sampler values are fixed to 8 steps, text CFG 1.0, and audio CFG 1.0; UI CFG inputs are accepted but do not affect inference. CFG tuning only applies to non-DMD normal inference. |
 | INT8 mode | INT8 is supported for Avatar 1.5 through `official_int8_sharded` or a compatible INT8 single-file DiT source. Use it when you want lower VRAM usage and have the required INT8 files available. |
+
+## Troubleshooting Desktop Installation
+
+If ComfyUI Desktop reports the LongCat nodes as missing after installing Registry version 0.2.0, update the node pack to version 0.2.1 or later and fully restart ComfyUI. Version 0.2.0 omitted required fresh-install metadata and could fail before node registration; reinstalling current dependencies in the Python environment managed by ComfyUI Desktop and restarting clears that stale installation state.
+
+The example workflow identifies this package as `comfyui-longcat-avatar`. When the package is absent, current ComfyUI frontends should group its missing nodes under that package name instead of an unknown pack. Model-file warnings are separate: follow [Model Files](#model-files) after all LongCat node types are available.
 
 ## License
 

@@ -144,6 +144,12 @@ class WorkflowContractTests(unittest.TestCase):
         for token in forbidden:
             self.assertNotIn(token, text)
 
+    def test_public_workflow_does_not_embed_local_media_filenames(self):
+        workflow_nodes = nodes_by_type(load_workflow())
+
+        self.assertEqual(workflow_nodes["LoadImage"]["widgets_values"][0], "")
+        self.assertEqual(workflow_nodes["LoadAudio"]["widgets_values"][0], "")
+
 
 if __name__ == "__main__":
     unittest.main()
