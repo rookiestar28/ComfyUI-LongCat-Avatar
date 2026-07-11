@@ -22,6 +22,19 @@ runner path.
   <video src="https://github.com/user-attachments/assets/dbad0a81-c961-4cef-9a18-09377de2397a" width="900"></video>
 </div>
 
+## Last Update
+
+<details>
+
+<summary><strong>macOS installation and workflow reliability refreshed</strong></summary>
+
+- Fixed fresh-install startup failures by removing avoidable logging and typing-helper dependencies and loading optional Triton-backed block-sparse attention only when selected.
+- Aligned Python, dependency, ComfyUI, macOS, and Apple Metal metadata; added the complete ten-node inventory and branch-selecting installation guidance.
+- Added GitHub workflow provenance and prevented this independent branch from publishing over the CUDA/main Registry package.
+- Validated node, workflow, package, archive, and security contracts locally. Apple Silicon runtime generation remains unverified, and the existing q4 support gate remains unchanged.
+
+</details>
+
 ## Status
 
 | Capability | Status |
