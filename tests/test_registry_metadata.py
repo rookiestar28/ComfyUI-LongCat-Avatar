@@ -102,6 +102,8 @@ class RegistryMetadataTests(unittest.TestCase):
         self.assertIn("REGISTRY_ACCESS_TOKEN", workflow)
         self.assertIn("github.repository_owner == 'rookiestar28'", workflow)
         self.assertIn("--require-finalized", workflow)
+        self.assertIn("actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0", workflow)
+        self.assertIn("actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1", workflow)
         self.assertRegex(workflow, PINNED_PUBLISH_ACTION_RE)
         self.assertNotIn("Comfy-Org/publish-node-action@main", workflow)
 

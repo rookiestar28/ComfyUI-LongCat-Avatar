@@ -21,10 +21,12 @@ jobs:
       contents: read
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        # actions/checkout v7.0.0 (Node 24 runtime), pinned for supply-chain safety.
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
 
       - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+        # actions/setup-python v6.3.0, pinned for supply-chain safety.
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: "3.10"
 
