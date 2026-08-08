@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "tested_on": "2026-08-08",
+  "python_constraint": ">=3.10,<3.14",
+  "policies": {
+    "installation": "binary_wheels_only",
+    "reference_execution": "forbidden",
+    "public_support_claim": "forbidden_until_lca_112",
+    "host_stack_owner": "comfyui",
+    "optional_accelerators": "untested_unclaimed"
+  },
+  "cells": {
+    "M1": {
+      "host": "comfyui_core_0.31.0",
+      "host_commit_parts": [
+        "dd79c643",
+        "a9540213",
+        "6a75a28f",
+        "6187d843",
+        "bcf457ed"
+      ],
+      "python": "3.12.13",
+      "torch": "2.7.1+cpu",
+      "torchvision": "0.22.1+cpu",
+      "torchaudio": "2.7.1+cpu",
+      "device": "cpu",
+      "audio_separator": "0.44.5",
+      "onnx": "1.22.0",
+      "onnxruntime": "1.28.0",
+      "onnx_providers": [
+        "AzureExecutionProvider",
+        "CPUExecutionProvider"
+      ],
+      "decision": "SUPPORTED_TESTED",
+      "evidence": {
+        "binary_resolution": true,
+        "dependency_check": true,
+        "native_probe": true,
+        "registration": true,
+        "targeted_tests": true
+      }
+    },
+    "M2": {
+      "host": "comfyui_core_0.22.3_desktop_0.9.4_shape",
+      "host_commit_parts": [
+        "7c47f4db",
+        "5b9bc8c8",
+        "cc0923c7",
+        "4392a111",
+        "c858d539"
+      ],
+      "python": "3.12.13",
+      "torch": "2.7.1+cpu",
+      "torchvision": "0.22.1+cpu",
+      "torchaudio": "2.7.1+cpu",
+      "device": "cpu",
+      "audio_separator": "0.44.5",
+      "onnx": "1.22.0",
+      "onnxruntime": "1.28.0",
+      "onnx_providers": [
+        "AzureExecutionProvider",
+        "CPUExecutionProvider"
+      ],
+      "decision": "HISTORICAL_SUPPORTED_TESTED",
+      "evidence": {
+        "binary_resolution": true,
+        "dependency_check": true,
+        "native_probe": true,
+        "registration": true,
+        "targeted_tests": true
+      }
+    },
+    "M3": {
+      "host": "comfyui_core_0.31.0",
+      "host_commit_parts": [
+        "dd79c643",
+        "a9540213",
+        "6a75a28f",
+        "6187d843",
+        "bcf457ed"
+      ],
+      "python": "3.13.9",
+      "torch": "2.13.0+cpu",
+      "torchvision": "0.28.0+cpu",
+      "torchaudio": "2.11.0+cpu",
+      "device": "cpu",
+      "audio_separator": "0.44.5",
+      "onnx": "1.22.0",
+      "onnxruntime": "1.28.0",
+      "onnx_providers": [
+        "AzureExecutionProvider",
+        "CPUExecutionProvider"
+      ],
+      "decision": "SUPPORTED_TESTED",
+      "evidence": {
+        "binary_resolution": true,
+        "dependency_check": true,
+        "native_probe": true,
+        "registration": true,
+        "targeted_tests": true
+      }
+    },
+    "M4": {
+      "host": "comfyui_core_0.31.0",
+      "host_commit_parts": [
+        "dd79c643",
+        "a9540213",
+        "6a75a28f",
+        "6187d843",
+        "bcf457ed"
+      ],
+      "python": "3.14.6",
+      "torch": "2.13.0+cpu",
+      "torchvision": "0.28.0+cpu",
+      "torchaudio": "2.11.0+cpu",
+      "device": "cpu",
+      "decision": "UNSUPPORTED_TESTED",
+      "failed_gate": "default_dependency_resolution",
+      "missing_binary_distribution": "diffq-fixed",
+      "evidence": {
+        "binary_resolution": false,
+        "dependency_check": false,
+        "native_probe": false,
+        "registration": false,
+        "targeted_tests": false
+      }
+    },
+    "M5": {
+      "host": "comfyui_core_0.31.0",
+      "host_commit_parts": [
+        "dd79c643",
+        "a9540213",
+        "6a75a28f",
+        "6187d843",
+        "bcf457ed"
+      ],
+      "python": "3.13.9",
+      "torch": "2.13.0+cu130",
+      "torchvision": "0.28.0+cu130",
+      "torchaudio": "2.11.0+cu130",
+      "torch_cuda": "13.0",
+      "device": "cuda",
+      "cuda_device": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+      "cuda_capability": [
+        12,
+        0
+      ],
+      "audio_separator": "0.44.5",
+      "onnx": "1.22.0",
+      "onnxruntime": "1.28.0",
+      "onnx_providers": [
+        "AzureExecutionProvider",
+        "CPUExecutionProvider"
+      ],
+      "decision": "CUDA_STARTUP_PROBE_ONLY",
+      "evidence": {
+        "binary_resolution": true,
+        "dependency_check": true,
+        "native_probe": true,
+        "registration": true,
+        "targeted_tests": false,
+        "tiny_cuda_allocation": true
+      }
+    }
+  }
+}

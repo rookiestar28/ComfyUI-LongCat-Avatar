@@ -146,7 +146,7 @@ class InstallationContractTests(unittest.TestCase):
         self.assertIn("diffusers", analysis["declared_startup"])
         self.assertIn("torch", analysis["host_supplied_startup"])
         self.assertIn("audio-separator", analysis["optional_lazy"])
-        self.assertEqual(analysis["declared_python"], ">=3.10")
+        self.assertEqual(analysis["declared_python"], ">=3.10,<3.14")
         self.assertTrue(analysis["python_310_syntax_sources"])
         self.assertTrue(all(not path.startswith("reference/") for path in analysis["startup_sources"]))
 

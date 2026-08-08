@@ -8,7 +8,7 @@ description = "ComfyUI custom nodes for LongCat Video Avatar 1.5 audio-driven hu
 version = "0.2.5"
 license = {file = "LICENSE"}
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"
 authors = [{name = "rookiestar28"}]
 dependencies = [
     "diffusers>=0.35.1",
