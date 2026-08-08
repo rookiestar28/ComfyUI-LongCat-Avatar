@@ -1,0 +1,17 @@
+{
+  "name": "comfyui-longcat-avatar-e2e",
+  "version": "0.0.0-private",
+  "private": true,
+  "description": "Browser acceptance harness for ComfyUI-LongCat-Avatar",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node tests/e2e/preflight.mjs && node tests/e2e/run-playwright.mjs",
+    "test:e2e": "node tests/e2e/run-playwright.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.1"
+  }
+}

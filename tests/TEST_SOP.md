@@ -137,6 +137,23 @@ Pre-commit gates are required when available:
 
 If pre-commit is unavailable in the local environment, record the exact error and do not claim that pre-commit passed.
 
+### Browser E2E
+
+Frontend interaction changes require the real Chromium gate in `tests/E2E_TESTING_SOP.md`. Read `tests/E2E_TESTING_NOTICE.md` and then the SOP before execution. Python source-string tests remain useful guards but are not browser evidence.
+
+Node.js 18+ is mandatory. On Windows, keep npm's cache inside the ignored workspace and run:
+
+```powershell
+node -v
+$env:npm_config_cache = "$pwd\.tmp\npm-cache"
+$env:PLAYWRIGHT_BROWSERS_PATH = "$pwd\.tmp\playwright-browsers"
+npm install
+npx playwright install chromium
+npm test
+```
+
+The browser harness must use separately provisioned exact host/frontend artifacts outside `reference/`, loopback-only disposable runtime directories, intercepted prompt requests, and deterministic process/port cleanup.
+
 ## 5. Targeted Test Selection
 
 Use targeted tests before the full sweep. Item-specific plans may refine this list.
@@ -182,6 +199,14 @@ git diff --check
 pre-commit run detect-secrets --all-files
 pre-commit run --all-files --show-diff-on-failure
 git status --short --ignored
+```
+
+For frontend interaction work, also run the browser E2E gate after the backend tests and before acceptance:
+
+```powershell
+$env:npm_config_cache = "$pwd\.tmp\npm-cache"
+$env:PLAYWRIGHT_BROWSERS_PATH = "$pwd\.tmp\playwright-browsers"
+npm test
 ```
 
 Documentation-only changes may skip test execution when they do not modify code, tests, scripts, infrastructure behavior, runtime config, workflow JSON, or generated artifacts. Public README/docs are intentionally not bound to automated tests; review them manually for accuracy and public-safety.
