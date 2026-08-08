@@ -5,6 +5,14 @@ import json
 import os
 from typing import Callable, Mapping, Sequence
 
+from .official_asset_provenance import (
+    AVATAR_INT8_SHARDED_PROVENANCE,
+    AVATAR_SHARDED_PROVENANCE,
+    TEXT_ENCODER_PROVENANCE,
+    OFFICIAL_ASSET_PROVENANCE,
+    OfficialAssetProvenance,
+)
+
 
 AVATAR_V15 = "avatar-v1.5"
 SINGLE_FILE_SAFETENSORS = "single_file_safetensors"
@@ -18,10 +26,11 @@ SUPPORTED_CHECKPOINT_SOURCES = (
 OFFICIAL_CHECKPOINT_SOURCES = (OFFICIAL_SHARDED, OFFICIAL_INT8_SHARDED)
 SINGLE_FILE_CHECKPOINT_SOURCES = (SINGLE_FILE_SAFETENSORS,)
 
-OFFICIAL_AVATAR_REPO_ID = "meituan-longcat/LongCat-Video-Avatar-1.5"
-OFFICIAL_AVATAR_REVISION = "main"
+OFFICIAL_AVATAR_REPO_ID = AVATAR_SHARDED_PROVENANCE.repo_id
+OFFICIAL_AVATAR_REVISION = AVATAR_SHARDED_PROVENANCE.revision
 OFFICIAL_AVATAR_MODEL_DIR = "LongCat-Video-Avatar-1.5"
-OFFICIAL_BASE_REPO_ID = "meituan-longcat/LongCat-Video"
+OFFICIAL_BASE_REPO_ID = TEXT_ENCODER_PROVENANCE.repo_id
+OFFICIAL_BASE_REVISION = TEXT_ENCODER_PROVENANCE.revision
 OFFICIAL_BASE_MODEL_DIR = "LongCat-Video"
 
 
@@ -87,6 +96,8 @@ class DownloadManifest:
     model_dir_name: str
     local_dir: str
     allow_patterns: tuple[str, ...]
+    models_root: str
+    provenance: OfficialAssetProvenance
 
 
 @dataclass(frozen=True)
@@ -112,9 +123,13 @@ def _safe_join(root: str, relative_path: str, label: str) -> str:
     if normalized == "." or normalized.startswith("..") or os.path.isabs(normalized):
         raise ValueError(f"Unsafe {label}: {relative_path}")
     full_path = os.path.abspath(os.path.join(root, normalized))
-    root_real = os.path.realpath(root)
-    full_real = os.path.realpath(full_path)
-    if full_real != root_real and not full_real.startswith(root_real + os.sep):
+    root_real = os.path.normcase(os.path.realpath(root))
+    full_real = os.path.normcase(os.path.realpath(full_path))
+    try:
+        within_root = os.path.commonpath((root_real, full_real)) == root_real
+    except ValueError:
+        within_root = False
+    if not within_root:
         raise ValueError(f"Unsafe {label}: path escapes checkpoint directory")
     return full_path
 
@@ -312,40 +327,32 @@ def _ensure_download_target(models_dir: str, model_dir_name: str) -> str:
     return target
 
 
+def _provenance_for_source(source_kind: str) -> OfficialAssetProvenance:
+    if source_kind == OFFICIAL_SHARDED:
+        return AVATAR_SHARDED_PROVENANCE
+    if source_kind == OFFICIAL_INT8_SHARDED:
+        return AVATAR_INT8_SHARDED_PROVENANCE
+    raise ValueError(f"No download manifest is defined for checkpoint source: {source_kind}")
+
+
 def build_download_manifest(
     source_kind: str,
     models_dir: str,
     *,
     model_dir_name: str = OFFICIAL_AVATAR_MODEL_DIR,
-    revision: str = OFFICIAL_AVATAR_REVISION,
 ) -> DownloadManifest:
-    if source_kind == OFFICIAL_SHARDED:
-        allow_patterns = (
-            "base_model/config.json",
-            "base_model/diffusion_pytorch_model.safetensors.index.json",
-            "base_model/diffusion_pytorch_model-*.safetensors",
-            "scheduler/*",
-            "lora/dmd_lora.safetensors",
-        )
-    elif source_kind == OFFICIAL_INT8_SHARDED:
-        allow_patterns = (
-            "base_model_int8/config.json",
-            "base_model_int8/quantization_config.json",
-            "base_model_int8/quantized_model.safetensors.index.json",
-            "base_model_int8/quantized_model-*.safetensors",
-            "scheduler/*",
-            "lora/dmd_lora.safetensors",
-        )
-    else:
-        raise ValueError(f"No download manifest is defined for checkpoint source: {source_kind}")
+    provenance = _provenance_for_source(source_kind)
+    models_root = os.path.abspath(models_dir)
 
     return DownloadManifest(
         source_kind=source_kind,
-        repo_id=OFFICIAL_AVATAR_REPO_ID,
-        revision=revision,
+        repo_id=provenance.repo_id,
+        revision=provenance.revision,
         model_dir_name=model_dir_name,
         local_dir=_ensure_download_target(models_dir, model_dir_name),
-        allow_patterns=allow_patterns,
+        allow_patterns=provenance.allow_patterns,
+        models_root=models_root,
+        provenance=provenance,
     )
 
 
@@ -353,19 +360,18 @@ def build_text_encoder_download_manifest(
     models_dir: str,
     *,
     model_dir_name: str = OFFICIAL_BASE_MODEL_DIR,
-    revision: str = OFFICIAL_AVATAR_REVISION,
 ) -> DownloadManifest:
-    allow_patterns = (
-        "tokenizer/*",
-        "text_encoder/*",
-    )
+    provenance = TEXT_ENCODER_PROVENANCE
+    models_root = os.path.abspath(models_dir)
     return DownloadManifest(
         source_kind="official_longcat_text_encoder",
-        repo_id=OFFICIAL_BASE_REPO_ID,
-        revision=revision,
+        repo_id=provenance.repo_id,
+        revision=provenance.revision,
         model_dir_name=model_dir_name,
         local_dir=_ensure_download_target(models_dir, model_dir_name),
-        allow_patterns=allow_patterns,
+        allow_patterns=provenance.allow_patterns,
+        models_root=models_root,
+        provenance=provenance,
     )
 
 
@@ -386,6 +392,7 @@ def download_missing_checkpoint_assets(
     snapshot_download: Callable[..., str] | None = None,
     local_files_only: bool = False,
 ) -> DownloadResult:
+    _validate_download_manifest(manifest)
     downloader = snapshot_download or _import_snapshot_download()
     local_dir = downloader(
         repo_id=manifest.repo_id,
@@ -394,4 +401,72 @@ def download_missing_checkpoint_assets(
         local_dir=manifest.local_dir,
         local_files_only=local_files_only,
     )
-    return DownloadResult(manifest=manifest, local_dir=local_dir)
+    _validate_download_result(manifest, local_dir)
+    return DownloadResult(manifest=manifest, local_dir=manifest.local_dir)
+
+
+def _same_real_path(left: str, right: str) -> bool:
+    try:
+        return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _validate_download_manifest(manifest: DownloadManifest) -> None:
+    expected = OFFICIAL_ASSET_PROVENANCE.get(manifest.source_kind)
+    if (
+        expected is None
+        or manifest.provenance != expected
+        or manifest.repo_id != expected.repo_id
+        or manifest.revision != expected.revision
+        or manifest.allow_patterns != expected.allow_patterns
+    ):
+        raise ValueError("Unapproved official asset download manifest")
+
+    approved_target = _safe_join(
+        os.path.abspath(manifest.models_root),
+        manifest.model_dir_name,
+        "download target",
+    )
+    if not _same_real_path(approved_target, manifest.local_dir):
+        raise ValueError("Unsafe download target: manifest target does not match the approved model root")
+
+
+def _validate_download_result(manifest: DownloadManifest, local_dir: object) -> None:
+    if not isinstance(local_dir, (str, os.PathLike)) or not _same_real_path(
+        manifest.local_dir,
+        os.fspath(local_dir),
+    ):
+        raise ValueError("Unsafe download result: downloader returned an unapproved directory")
+
+    # CRITICAL: re-check after download; a downloader must not replace the approved target with an escaping symlink.
+    try:
+        relative_target = os.path.relpath(manifest.local_dir, manifest.models_root)
+        _safe_join(manifest.models_root, relative_target, "download result")
+    except (OSError, ValueError) as exc:
+        raise ValueError("Unsafe download result: target escapes the approved model root") from exc
+
+    for entry in manifest.provenance.content:
+        required_path = _safe_join(manifest.local_dir, entry.path, "downloaded asset")
+        if not os.path.isfile(required_path):
+            raise FileNotFoundError(f"Official asset download is incomplete: {entry.path}")
+        if os.path.getsize(required_path) != entry.size:
+            raise ValueError(f"Official asset download has an invalid size: {entry.path}")
+
+    if manifest.source_kind in OFFICIAL_CHECKPOINT_SOURCES:
+        validate_checkpoint_source(manifest.source_kind, manifest.local_dir)
+        return
+
+    if manifest.source_kind == TEXT_ENCODER_PROVENANCE.asset_role:
+        index_path = _safe_join(
+            manifest.local_dir,
+            "text_encoder/model.safetensors.index.json",
+            "text encoder index",
+        )
+        index_data = _read_index(index_path)
+        shard_dir = os.path.dirname(index_path)
+        for shard_reference in index_data["weight_map"].values():
+            _safe_shard_path(shard_dir, shard_reference)
+        return
+
+    raise ValueError(f"Unsupported download manifest role: {manifest.source_kind}")
