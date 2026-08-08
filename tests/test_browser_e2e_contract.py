@@ -77,6 +77,12 @@ class BrowserE2EContractTests(unittest.TestCase):
             "page.screenshot",
             "api.socket = null",
             'socket.close(1000, "Playwright test complete")',
+            "future_host_mode",
+            "not_a_host_option",
+            "widgets_values_named",
+            "model-selector-baseline",
+            "model-selector-current",
+            "model-selector-vue-420px",
         ):
             self.assertIn(expected, spec)
 

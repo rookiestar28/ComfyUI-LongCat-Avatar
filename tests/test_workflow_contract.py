@@ -64,9 +64,8 @@ class WorkflowContractTests(unittest.TestCase):
 
         self.assertEqual(model_node["widgets_values"], [
             "official_sharded",
-            "official_sharded",
             "sageattn",
-            "LongCat-Video-Avatar-vae.safetensors",
+            True,
             "LongCat-Video-Avatar-vae.safetensors",
             "longcat-avatar-dmd_lora.safetensors",
         ])

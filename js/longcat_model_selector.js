@@ -149,7 +149,9 @@ const CSS = `
   box-shadow: 0 0 16px rgba(0, 255, 157, 0.32), inset 0 0 12px rgba(0, 255, 157, 0.07);
   color: var(--longcat-text, #e7ecea);
   font-family: var(--longcat-font, Consolas, monospace);
-  overflow: hidden;
+  max-height: 142px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .longcat-model-dropdown::before {
   content: "";
@@ -200,10 +202,12 @@ const CSS = `
   flex: 1;
 }
 .longcat-model-dropdown__title {
+  display: block;
   font-size: 11px;
   line-height: 1.25;
 }
 .longcat-model-dropdown__detail {
+  display: block;
   margin-top: 2px;
   color: rgba(231, 236, 234, 0.55);
   font-size: 10px;
@@ -239,7 +243,8 @@ function injectStyles() {
 
 function getWidgetValues(widget) {
   const values = widget?.options?.values ?? widget?.options;
-  return Array.isArray(values) ? values : Object.keys(MODES);
+  const candidates = Array.isArray(values) ? values : Object.keys(MODES);
+  return [...new Set(candidates.filter((value) => typeof value === "string" && value.length > 0))];
 }
 
 function modeInfo(value) {
@@ -257,6 +262,60 @@ function updateDisplay(widget, label, icon, path) {
   label.textContent = info.title;
   icon.innerHTML = ICONS[info.icon] ?? ICONS.box;
   path.textContent = info.path;
+}
+
+function migrateLegacyModelNode(nodeData) {
+  if (!nodeData || nodeData.type !== NODE_CLASS) {
+    return;
+  }
+
+  const values = nodeData.widgets_values;
+  const namedValues = nodeData.widgets_values_named;
+  const hasLegacyDuplicate =
+    Array.isArray(values) &&
+    values.length === 6 &&
+    typeof values[0] === "string" &&
+    values[0] === values[1];
+
+  if (hasLegacyDuplicate) {
+    const normalized =
+      typeof values[3] === "boolean"
+        ? values.slice(1)
+        : [values[1], values[2], true, values[4], values[5]];
+    if (namedValues && typeof namedValues === "object" && !Array.isArray(namedValues)) {
+      const names = [
+        WIDGET_NAME,
+        "attention_mode",
+        "auto_download_missing_weights",
+        "vae",
+        "lora",
+      ];
+      for (const [index, name] of names.entries()) {
+        const namedValue = namedValues[name];
+        if (name === "auto_download_missing_weights" && typeof namedValue !== "boolean") {
+          namedValues[name] = normalized[index];
+        } else if (namedValue !== undefined) {
+          normalized[index] = namedValue;
+        } else {
+          namedValues[name] = normalized[index];
+        }
+      }
+    }
+    nodeData.widgets_values = normalized;
+  }
+
+  if (namedValues && typeof namedValues === "object" && !Array.isArray(namedValues)) {
+    delete namedValues[DOM_WIDGET_NAME];
+  }
+}
+
+function migrateLegacyWorkflow(graphData) {
+  const graphs = [graphData, ...(graphData?.definitions?.subgraphs ?? [])];
+  for (const graph of graphs) {
+    for (const nodeData of graph?.nodes ?? []) {
+      migrateLegacyModelNode(nodeData);
+    }
+  }
 }
 
 function hideOriginalWidget(widget) {
@@ -283,15 +342,63 @@ function closeDropdown() {
 }
 
 function setWidgetValue(node, widget, value, label, icon, path) {
+  if (!getWidgetValues(widget).includes(value)) {
+    return;
+  }
+  const oldValue = widget.value;
+  if (oldValue === value) {
+    updateDisplay(widget, label, icon, path);
+    return;
+  }
   widget.value = value;
-  updateDisplay(widget, label, icon, path);
-  node.setDirtyCanvas?.(true, true);
   widget.callback?.(value, app.canvas, node, widget);
+  node.onWidgetChanged?.(widget.name, value, oldValue, widget);
+  node.graph?.incrementVersion?.();
+  node.setDirtyCanvas?.(true, true);
+}
+
+function appendModeItem(dropdown, node, widget, value, options) {
+  const info = modeInfo(value);
+  const item = document.createElement("button");
+  item.type = "button";
+  item.className = `longcat-model-dropdown__item${
+    options.folder ? " longcat-model-dropdown__item--folder" : ""
+  }${value === widget.value ? " longcat-model-dropdown__item--active" : ""}`;
+
+  const itemIcon = document.createElement("span");
+  itemIcon.className = "longcat-model-selector__icon";
+  itemIcon.innerHTML = ICONS[info.icon] ?? ICONS.box;
+
+  const text = document.createElement("span");
+  text.className = "longcat-model-dropdown__text";
+  const title = document.createElement("span");
+  title.className = "longcat-model-dropdown__title";
+  title.textContent = info.title;
+  const detail = document.createElement("span");
+  detail.className = "longcat-model-dropdown__detail";
+  detail.textContent = options.folder ? info.path || "No curated local path" : info.detail;
+  text.append(title, detail);
+
+  const badge = document.createElement("span");
+  badge.className = "longcat-model-dropdown__badge";
+  badge.textContent = info.badge;
+  item.append(itemIcon, text, badge);
+  item.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setWidgetValue(node, widget, value, options.label, options.icon, options.path);
+    if (options.folder) {
+      options.path.classList.add("longcat-model-selector__path--visible");
+      options.root.__longcatPathVisible = true;
+    }
+    closeDropdown();
+  });
+  dropdown.append(item);
 }
 
 function showDropdown(node, widget, root, label, icon, path) {
   closeDropdown();
-  const values = getWidgetValues(widget).filter((value) => Object.prototype.hasOwnProperty.call(MODES, value));
+  const values = getWidgetValues(widget);
   const dropdown = document.createElement("div");
   dropdown.className = "longcat-model-dropdown longcat-model-selector";
   dropdown.setAttribute("role", "listbox");
@@ -302,25 +409,13 @@ function showDropdown(node, widget, root, label, icon, path) {
   dropdown.append(header);
 
   for (const value of values) {
-    const info = modeInfo(value);
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = `longcat-model-dropdown__item${value === widget.value ? " longcat-model-dropdown__item--active" : ""}`;
-    item.innerHTML = `
-      <span class="longcat-model-selector__icon">${ICONS[info.icon] ?? ICONS.box}</span>
-      <span class="longcat-model-dropdown__text">
-        <span class="longcat-model-dropdown__title">${info.title}</span>
-        <span class="longcat-model-dropdown__detail">${info.detail}</span>
-      </span>
-      <span class="longcat-model-dropdown__badge">${info.badge}</span>
-    `;
-    item.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      setWidgetValue(node, widget, value, label, icon, path);
-      closeDropdown();
+    appendModeItem(dropdown, node, widget, value, {
+      folder: false,
+      icon,
+      label,
+      path,
+      root,
     });
-    dropdown.append(item);
   }
 
   dropdown.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -333,7 +428,7 @@ function showDropdown(node, widget, root, label, icon, path) {
 
 function showFolderPanel(node, widget, root, label, icon, path) {
   closeDropdown();
-  const values = getWidgetValues(widget).filter((value) => Object.prototype.hasOwnProperty.call(MODES, value));
+  const values = getWidgetValues(widget);
   const dropdown = document.createElement("div");
   dropdown.className = "longcat-model-dropdown longcat-model-selector";
   dropdown.setAttribute("role", "listbox");
@@ -344,29 +439,13 @@ function showFolderPanel(node, widget, root, label, icon, path) {
   dropdown.append(header);
 
   for (const value of values) {
-    const info = modeInfo(value);
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = `longcat-model-dropdown__item longcat-model-dropdown__item--folder${
-      value === widget.value ? " longcat-model-dropdown__item--active" : ""
-    }`;
-    item.innerHTML = `
-      <span class="longcat-model-selector__icon">${ICONS[info.icon] ?? ICONS.box}</span>
-      <span class="longcat-model-dropdown__text">
-        <span class="longcat-model-dropdown__title">${info.title}</span>
-        <span class="longcat-model-dropdown__detail">${info.path}</span>
-      </span>
-      <span class="longcat-model-dropdown__badge">${info.badge}</span>
-    `;
-    item.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      setWidgetValue(node, widget, value, label, icon, path);
-      path.classList.add("longcat-model-selector__path--visible");
-      root.__longcatPathVisible = true;
-      closeDropdown();
+    appendModeItem(dropdown, node, widget, value, {
+      folder: true,
+      icon,
+      label,
+      path,
+      root,
     });
-    dropdown.append(item);
   }
 
   dropdown.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -415,6 +494,16 @@ function createSelector(node, widget) {
 
   updateDisplay(widget, label, icon, path);
 
+  const originalCallback = widget.callback;
+  widget.__longcatAvatarSyncDisplay = () => updateDisplay(widget, label, icon, path);
+  widget.callback = function (...args) {
+    try {
+      return originalCallback?.apply(this, args);
+    } finally {
+      widget.__longcatAvatarSyncDisplay();
+    }
+  };
+
   const open = (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -451,38 +540,50 @@ function createSelector(node, widget) {
     getValue: () => widget.value,
     setValue: (value) => setWidgetValue(node, widget, value, label, icon, path),
   });
+  // CRITICAL: options.serialize controls prompts; widget.serialize controls workflows.
+  domWidget.serialize = false;
+  domWidget.options.serialize = false;
   domWidget.tooltip = "Select LongCat Avatar inference weight source";
   domWidget.computeSize = () => {
     if (root.__longcatDropdownOpen) {
-      return [0, 166];
+      return [0, Math.max(root.scrollHeight + 4, 44)];
     }
-    return [0, root.__longcatPathVisible ? 62 : 44];
+    return [0, Math.max(root.scrollHeight, root.__longcatPathVisible ? 62 : 44)];
   };
 
-  const index = node.widgets?.indexOf(domWidget) ?? -1;
-  if (index > 0) {
-    node.widgets.splice(index, 1);
-    const originalIndex = node.widgets.findIndex((item) => item.name === WIDGET_NAME);
-    node.widgets.splice(Math.max(originalIndex, 0), 0, domWidget);
-  }
 }
 
 function enhanceNode(node) {
-  if (!node || node.comfyClass !== NODE_CLASS || enhancedNodes.has(node) || typeof node.addDOMWidget !== "function") {
+  if (!node || node.comfyClass !== NODE_CLASS || typeof node.addDOMWidget !== "function") {
     return;
   }
   const widget = node.widgets?.find((item) => item.name === WIDGET_NAME);
   if (!widget) {
     return;
   }
+  if (enhancedNodes.has(node)) {
+    widget.__longcatAvatarSyncDisplay?.();
+    return;
+  }
   injectStyles();
   hideOriginalWidget(widget);
   createSelector(node, widget);
+  const originalOnConfigure = node.onConfigure;
+  node.onConfigure = function (...args) {
+    try {
+      return originalOnConfigure?.apply(this, args);
+    } finally {
+      widget.__longcatAvatarSyncDisplay?.();
+    }
+  };
   enhancedNodes.add(node);
 }
 
 app.registerExtension({
   name: "longcat-avatar.model-selector-ui",
+  beforeConfigureGraph(graphData) {
+    migrateLegacyWorkflow(graphData);
+  },
   nodeCreated(node) {
     enhanceNode(node);
   },

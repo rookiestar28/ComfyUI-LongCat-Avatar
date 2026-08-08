@@ -27,15 +27,35 @@ class FrontendExtensionContractTests(unittest.TestCase):
         self.assertNotIn("LongCat_Video_SM_Sampler", source)
         self.assertNotIn("LongCat_Video_SM_WhisperModel", source)
 
-    def test_model_selector_preserves_serialized_combo_widget(self):
+    def test_model_selector_preserves_only_the_authoritative_serialized_combo(self):
         source = MODEL_SELECTOR_JS.read_text(encoding="utf-8")
 
         self.assertIn("node.addDOMWidget", source)
         self.assertIn("serialize: false", source)
+        self.assertIn("domWidget.serialize = false", source)
+        self.assertIn("domWidget.options.serialize = false", source)
         self.assertIn('widget.type = "converted-widget"', source)
         self.assertIn("widget.options.canvasOnly = true", source)
         self.assertIn("widget.value = value", source)
         self.assertIn("widget.callback?.(value", source)
+        self.assertIn("beforeConfigureGraph(graphData)", source)
+        self.assertIn("widgets_values_named", source)
+
+    def test_model_selector_tracks_live_options_and_host_change_notifications(self):
+        source = MODEL_SELECTOR_JS.read_text(encoding="utf-8")
+
+        self.assertNotIn(
+            ".filter((value) => Object.prototype.hasOwnProperty.call(MODES, value))",
+            source,
+        )
+        self.assertIn("node.onWidgetChanged?.(", source)
+        self.assertIn("node.graph?.incrementVersion?.()", source)
+        self.assertIn("originalCallback", source)
+        self.assertIn("updateDisplay", source)
+        self.assertIn("title.textContent = info.title", source)
+        self.assertIn("detail.textContent =", source)
+        self.assertIn("badge.textContent = info.badge", source)
+        self.assertNotIn("setInterval", source)
 
     def test_model_selector_exposes_all_supported_modes_with_location_affordance(self):
         source = MODEL_SELECTOR_JS.read_text(encoding="utf-8")
@@ -75,7 +95,9 @@ class FrontendExtensionContractTests(unittest.TestCase):
         self.assertIn("root.append(dropdown)", source)
         self.assertIn('dropdown.setAttribute("role", "listbox")', source)
         self.assertIn("root.__longcatDropdownOpen", source)
-        self.assertIn("return [0, 166]", source)
+        self.assertIn("root.scrollHeight", source)
+        self.assertIn("max-height: 142px", source)
+        self.assertIn("overflow-y: auto", source)
         self.assertIn(".longcat-model-dropdown__header svg", source)
         self.assertNotIn("document.body.append(dropdown)", source)
         self.assertNotRegex(source, r"position:\s*fixed")
