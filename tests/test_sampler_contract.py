@@ -52,12 +52,77 @@ class SamplerContractTests(unittest.TestCase):
     def test_single_mode_accepts_at2v_and_ai2v(self):
         base = {"left_full_audio_emb": None}
         self.assertEqual(
-            validate_sampler_inputs(base, stage_1="at2v", resolution="480p", seed=1, ref_img_index=10, mask_frame_range=3),
+            validate_sampler_inputs(
+                base,
+                stage_1="at2v",
+                resolution="480p",
+                seed=1,
+                ref_img_index=10,
+                mask_frame_range=3,
+                image=None,
+            ),
             SINGLE_MODE,
         )
         self.assertEqual(
-            validate_sampler_inputs(base, stage_1="ai2v", resolution="480p", seed=1, ref_img_index=10, mask_frame_range=3),
+            validate_sampler_inputs(
+                base,
+                stage_1="ai2v",
+                resolution="480p",
+                seed=1,
+                ref_img_index=10,
+                mask_frame_range=3,
+                image=object(),
+            ),
             SINGLE_MODE,
+        )
+
+    def test_image_requirement_truth_table(self):
+        single = {"left_full_audio_emb": None}
+        multi = {"left_full_audio_emb": object()}
+
+        self.assertEqual(
+            validate_sampler_inputs(
+                single,
+                stage_1="at2v",
+                resolution="480p",
+                seed=1,
+                ref_img_index=10,
+                mask_frame_range=3,
+                image=None,
+            ),
+            SINGLE_MODE,
+        )
+        with self.assertRaisesRegex(ValueError, "requires a connected image"):
+            validate_sampler_inputs(
+                single,
+                stage_1="ai2v",
+                resolution="480p",
+                seed=1,
+                ref_img_index=10,
+                mask_frame_range=3,
+                image=None,
+            )
+        with self.assertRaisesRegex(ValueError, "requires a connected image"):
+            validate_sampler_inputs(
+                multi,
+                stage_1="ai2v",
+                resolution="480p",
+                seed=1,
+                ref_img_index=10,
+                mask_frame_range=3,
+                image=None,
+            )
+        self.assertEqual(
+            validate_sampler_inputs(
+                multi,
+                stage_1="ai2v",
+                resolution="480p",
+                seed=1,
+                ref_img_index=10,
+                mask_frame_range=3,
+                image=object(),
+            ),
+            MULTI_MODE,
         )
 
     def test_multi_mode_rejects_at2v(self):
@@ -74,6 +139,7 @@ class SamplerContractTests(unittest.TestCase):
     def test_sampler_execution_request_normalizes_ui_values(self):
         request = build_sampler_execution_request(
             {"left_full_audio_emb": None},
+            image=object(),
             stage_1="ai2v",
             resolution="480p",
             seed="42",
@@ -90,8 +156,8 @@ class SamplerContractTests(unittest.TestCase):
         self.assertEqual(request.mode, SINGLE_MODE)
         self.assertEqual(request.seed, 42)
         self.assertEqual(request.steps, 8)
-        self.assertEqual(request.text_guidance_scale, 1.5)
-        self.assertEqual(request.audio_guidance_scale, 2.5)
+        self.assertEqual(request.text_guidance_scale, 1.0)
+        self.assertEqual(request.audio_guidance_scale, 1.0)
         self.assertEqual(request.block_num, 0)
         self.assertEqual(request.mux_audio_path, "")
         self.assertEqual(request.offload_device, "cuda")
@@ -99,6 +165,7 @@ class SamplerContractTests(unittest.TestCase):
     def test_sampler_execution_request_preserves_valid_mux_path(self):
         request = build_sampler_execution_request(
             {"left_full_audio_emb": object()},
+            image=object(),
             stage_1="ai2v",
             resolution="720p",
             seed=1,

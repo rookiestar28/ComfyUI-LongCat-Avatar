@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .model_contract import AVATAR_V15, normalize_sampling_parameters
 from .video_output import normalize_mux_audio_path
 
 
@@ -159,9 +160,12 @@ def validate_sampler_inputs(
     seed: int,
     ref_img_index: int,
     mask_frame_range: int,
+    image: Any | None = None,
 ) -> str:
     mode = select_sampler_mode(audio_conditioning)
     validate_sampler_stage(mode, stage_1)
+    if stage_1 == STAGE_AI2V and image is None:
+        raise ValueError("stage_1='ai2v' requires a connected image input.")
     resolve_resolution_dimensions(resolution)
     normalize_seed(seed)
     validate_continuation_parameters(ref_img_index, mask_frame_range)
@@ -171,6 +175,7 @@ def validate_sampler_inputs(
 def build_sampler_execution_request(
     audio_conditioning: Mapping[str, Any],
     *,
+    image: Any | None = None,
     stage_1: str,
     resolution: str,
     seed: int,
@@ -190,19 +195,27 @@ def build_sampler_execution_request(
         seed=seed,
         ref_img_index=ref_img_index,
         mask_frame_range=mask_frame_range,
+        image=image,
     )
     normalized_ref_img_index, normalized_mask_frame_range = validate_continuation_parameters(
         ref_img_index,
         mask_frame_range,
+    )
+    effective_steps, effective_text_cfg, effective_audio_cfg = normalize_sampling_parameters(
+        AVATAR_V15,
+        True,
+        steps,
+        text_guidance_scale,
+        audio_guidance_scale,
     )
     return SamplerExecutionRequest(
         mode=mode,
         stage_1=str(stage_1),
         resolution=str(resolution),
         seed=normalize_seed(seed),
-        steps=int(steps),
-        text_guidance_scale=float(text_guidance_scale),
-        audio_guidance_scale=float(audio_guidance_scale),
+        steps=effective_steps,
+        text_guidance_scale=effective_text_cfg,
+        audio_guidance_scale=effective_audio_cfg,
         ref_img_index=normalized_ref_img_index,
         mask_frame_range=normalized_mask_frame_range,
         block_num=int(block_num),

@@ -17,10 +17,6 @@ from .LongCat_Video.audio_contract import (
 from .LongCat_Video.audio_crop import crop_audio_payload
 from .LongCat_Video.bbox_contract import parse_person_boxes
 from .LongCat_Video.model_contract import (
-    AVATAR_MAX_GUIDANCE_SCALE,
-    AVATAR_MAX_INFERENCE_STEPS,
-    AVATAR_MIN_GUIDANCE_SCALE,
-    AVATAR_MIN_INFERENCE_STEPS,
     OFFICIAL_V15_DISTILL_AUDIO_CFG,
     OFFICIAL_V15_DISTILL_STEPS,
     OFFICIAL_V15_DISTILL_TEXT_CFG,
@@ -194,13 +190,44 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
                 io.Model.Input("model"),
                 io.Conditioning.Input("te_cond"),
                 io.Conditioning.Input("au_cond"),
-                io.Image.Input("image"),
+                io.Image.Input(
+                    "image",
+                    optional=True,
+                    tooltip="Optional for at2v; required when stage_1 is ai2v.",
+                ),
                 io.Combo.Input("stage_1",options= ['ai2v', 'at2v']),
                 io.Combo.Input("resolution",options= ['480p', '720p']),
                 io.Int.Input("seed", default=0, min=0, max=MAX_SEED),
-                io.Int.Input("steps", default=OFFICIAL_V15_DISTILL_STEPS, min=AVATAR_MIN_INFERENCE_STEPS, max=AVATAR_MAX_INFERENCE_STEPS, step=1),
-                io.Float.Input("text_guidance_scale", default=OFFICIAL_V15_DISTILL_TEXT_CFG, min=AVATAR_MIN_GUIDANCE_SCALE, max=AVATAR_MAX_GUIDANCE_SCALE, step=0.1, ),
-                io.Float.Input("audio_guidance_scale", default=OFFICIAL_V15_DISTILL_AUDIO_CFG, min=AVATAR_MIN_GUIDANCE_SCALE, max=AVATAR_MAX_GUIDANCE_SCALE, step=0.1,),
+                io.Int.Input(
+                    "steps",
+                    display_name="steps (fixed Avatar 1.5 distill)",
+                    tooltip="Avatar 1.5 DMD/distill always uses 8 inference steps.",
+                    default=OFFICIAL_V15_DISTILL_STEPS,
+                    min=OFFICIAL_V15_DISTILL_STEPS,
+                    max=OFFICIAL_V15_DISTILL_STEPS,
+                    step=1,
+                    extra_dict={"disabled": True},
+                ),
+                io.Float.Input(
+                    "text_guidance_scale",
+                    display_name="text CFG (fixed Avatar 1.5 distill)",
+                    tooltip="Avatar 1.5 DMD/distill always uses text CFG 1.0.",
+                    default=OFFICIAL_V15_DISTILL_TEXT_CFG,
+                    min=OFFICIAL_V15_DISTILL_TEXT_CFG,
+                    max=OFFICIAL_V15_DISTILL_TEXT_CFG,
+                    step=0.1,
+                    extra_dict={"disabled": True},
+                ),
+                io.Float.Input(
+                    "audio_guidance_scale",
+                    display_name="audio CFG (fixed Avatar 1.5 distill)",
+                    tooltip="Avatar 1.5 DMD/distill always uses audio CFG 1.0.",
+                    default=OFFICIAL_V15_DISTILL_AUDIO_CFG,
+                    min=OFFICIAL_V15_DISTILL_AUDIO_CFG,
+                    max=OFFICIAL_V15_DISTILL_AUDIO_CFG,
+                    step=0.1,
+                    extra_dict={"disabled": True},
+                ),
                 io.Int.Input("ref_img_index", default=10, min=0, max=1024, step=1),
                 io.Int.Input("mask_frame_range", default=3, min=0, max=1024, step=1),
                 io.Int.Input("block_num", default=1, min=0, max=64,step=1),
@@ -215,12 +242,39 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, model,te_cond,au_cond,image,stage_1,resolution, seed, steps,text_guidance_scale,audio_guidance_scale,ref_img_index,mask_frame_range,block_num,mux_audio_path,offload_device="cpu",debug_mode=False,) -> io.NodeOutput:
+    def validate_inputs(cls, stage_1, input_types):
+        if stage_1 not in ("ai2v", "at2v"):
+            return "LongCat Avatar stage_1 must be either 'ai2v' or 'at2v'."
+        if stage_1 == "ai2v" and "image" not in input_types:
+            return "LongCat Avatar stage_1='ai2v' requires a connected image input."
+        return True
+
+    @classmethod
+    def execute(
+        cls,
+        model,
+        te_cond,
+        au_cond,
+        image=None,
+        stage_1="ai2v",
+        resolution="480p",
+        seed=0,
+        steps=OFFICIAL_V15_DISTILL_STEPS,
+        text_guidance_scale=OFFICIAL_V15_DISTILL_TEXT_CFG,
+        audio_guidance_scale=OFFICIAL_V15_DISTILL_AUDIO_CFG,
+        ref_img_index=10,
+        mask_frame_range=3,
+        block_num=1,
+        mux_audio_path="",
+        offload_device="cpu",
+        debug_mode=False,
+    ) -> io.NodeOutput:
         runtime_device = get_runtime_device()
         debug_profile = LongCatDebugProfiler(bool(debug_mode), label="sampler", device=runtime_device)
         with debug_profile.phase("validate_inputs"):
             request = build_sampler_execution_request(
                 au_cond,
+                image=image,
                 stage_1=stage_1,
                 resolution=resolution,
                 seed=seed,
@@ -263,7 +317,7 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
         )
         with runtime_lease:
             with debug_profile.phase("prepare_image"):
-                cond_image = tensor2image(image)
+                cond_image = tensor2image(image) if request.stage_1 == "ai2v" else None
             with debug_profile.phase("generate", mode=request.mode):
                 if request.mode == "multi":
                     image=generate_multi(model,au_cond,te_cond,runtime_device,request.seed,cond_image,request.resolution,

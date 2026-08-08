@@ -271,15 +271,18 @@ class NodeSchemaContractTests(unittest.TestCase):
 
         self.assertEqual(schema.display_name, "LongCat Avatar Sampler")
         self.assertEqual(schema.category, "LongCat Avatar")
+        self.assertTrue(port_by_name(schema, "image").optional)
         self.assertEqual(port_by_name(schema, "steps").default, 8)
-        self.assertEqual(port_by_name(schema, "steps").min, 1)
-        self.assertEqual(port_by_name(schema, "steps").max, 50)
+        self.assertEqual(port_by_name(schema, "steps").min, 8)
+        self.assertEqual(port_by_name(schema, "steps").max, 8)
+        self.assertIn("fixed Avatar 1.5 distill", port_by_name(schema, "steps").display_name)
+        self.assertEqual(port_by_name(schema, "steps").extra_dict, {"disabled": True})
         self.assertEqual(port_by_name(schema, "text_guidance_scale").default, 1.0)
         self.assertEqual(port_by_name(schema, "text_guidance_scale").min, 1.0)
-        self.assertEqual(port_by_name(schema, "text_guidance_scale").max, 10.0)
+        self.assertEqual(port_by_name(schema, "text_guidance_scale").max, 1.0)
         self.assertEqual(port_by_name(schema, "audio_guidance_scale").default, 1.0)
         self.assertEqual(port_by_name(schema, "audio_guidance_scale").min, 1.0)
-        self.assertEqual(port_by_name(schema, "audio_guidance_scale").max, 10.0)
+        self.assertEqual(port_by_name(schema, "audio_guidance_scale").max, 1.0)
         self.assertEqual(port_by_name(schema, "block_num").default, 1)
         self.assertEqual(port_by_name(schema, "block_num").min, 0)
         self.assertEqual(port_by_name(schema, "block_num").max, 64)
@@ -290,6 +293,75 @@ class NodeSchemaContractTests(unittest.TestCase):
         self.assertNotIn("save_video", {port.name for port in schema.inputs})
         self.assertNotIn("video_prefix", {port.name for port in schema.inputs})
         self.assertEqual([port.display_name for port in schema.outputs], ["image", "video_path"])
+
+    def test_sampler_queue_validation_requires_image_only_for_ai2v(self):
+        with loaded_longcat_node_module() as node_module:
+            validate = node_module.LongCat_Video_SM_Sampler.validate_inputs
+
+            self.assertTrue(validate(stage_1="at2v", input_types={}))
+            self.assertTrue(validate(stage_1="ai2v", input_types={"image": "IMAGE"}))
+            self.assertIn("requires a connected image", validate(stage_1="ai2v", input_types={}))
+            self.assertIn("either 'ai2v' or 'at2v'", validate(stage_1="retired", input_types={}))
+
+    def test_sampler_at2v_skips_image_conversion_and_image_modes_fail_before_runtime(self):
+        with loaded_longcat_node_module() as node_module:
+            calls = []
+            plan = SimpleNamespace(
+                block_num=1,
+                streaming_prefetch_count=0,
+                move_dit_to_device=False,
+                offload_dit_after_generate=False,
+                vae_offload_device="cpu",
+            )
+            model = type("Model", (), {"use_distill": True})()
+
+            node_module.get_runtime_device = lambda: "cpu"
+            node_module.validate_text_conditioning_payload = lambda *args, **kwargs: None
+            node_module.validate_audio_conditioning_payload = lambda *args, **kwargs: None
+            node_module.build_runtime_plan = lambda *args, **kwargs: calls.append("runtime_plan") or plan
+            node_module.tensor2image = lambda value: (_ for _ in ()).throw(
+                AssertionError("at2v must not convert an image")
+            )
+            node_module.generate = lambda *args, **kwargs: calls.append(("generate", args[6])) or "frames"
+            node_module.save_muxed_video = lambda *args, **kwargs: ""
+
+            class FakeLease:
+                def __enter__(self):
+                    calls.append("lease")
+                    return self
+
+                def __exit__(self, exc_type, exc, traceback):
+                    return False
+
+            node_module.open_runtime_lease = lambda *args, **kwargs: FakeLease()
+
+            output = node_module.LongCat_Video_SM_Sampler.execute(
+                model,
+                "te",
+                {"left_full_audio_emb": None},
+                stage_1="at2v",
+            )
+            self.assertEqual(output, ("frames", ""))
+            self.assertEqual(calls, ["runtime_plan", "lease", ("generate", None)])
+
+            calls.clear()
+            with self.assertRaisesRegex(ValueError, "requires a connected image"):
+                node_module.LongCat_Video_SM_Sampler.execute(
+                    model,
+                    "te",
+                    {"left_full_audio_emb": None},
+                    stage_1="ai2v",
+                )
+            self.assertEqual(calls, [])
+
+            with self.assertRaisesRegex(ValueError, "requires a connected image"):
+                node_module.LongCat_Video_SM_Sampler.execute(
+                    model,
+                    "te",
+                    {"left_full_audio_emb": object()},
+                    stage_1="ai2v",
+                )
+            self.assertEqual(calls, [])
 
     def test_sampler_mux_audio_path_controls_video_output_without_prefix_input(self):
         with loaded_longcat_node_module() as node_module:

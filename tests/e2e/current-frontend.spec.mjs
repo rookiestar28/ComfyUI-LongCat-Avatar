@@ -566,6 +566,302 @@ test.describe("current ComfyUI frontend browser contract", () => {
     }
   });
 
+  test("keeps sampler controls truthful while switching the optional image contract", async ({
+    page,
+  }) => {
+    await loadPublicWorkflow(page);
+    await page.evaluate(async (workflowData) => {
+      const legacy = structuredClone(workflowData);
+      const sampler = legacy.nodes.find(
+        (candidate) => candidate.type === "LongCat_Video_SM_Sampler",
+      );
+      sampler.widgets_values[4] = 37;
+      sampler.widgets_values[5] = 7.5;
+      sampler.widgets_values[6] = 6.5;
+      await window.app.loadGraphData(legacy, true, true, null, {
+        deferWarnings: true,
+        silentAssetErrors: true,
+        skipAssetScans: true,
+      });
+    }, workflow);
+    let queuedBody;
+    await page.route("**/prompt", async (route) => {
+      queuedBody = route.request().postDataJSON();
+      await route.fulfill({
+        body: JSON.stringify({ node_errors: {}, number: 1, prompt_id: "sampler-at2v" }),
+        contentType: "application/json",
+        status: 200,
+      });
+    });
+
+    const at2v = await page.evaluate(async () => {
+      const node = window.app.graph._nodes.find(
+        (candidate) => candidate.comfyClass === "LongCat_Video_SM_Sampler",
+      );
+      const byName = Object.fromEntries(node.widgets.map((widget) => [widget.name, widget]));
+      byName.steps.value = 37;
+      byName.steps.callback?.(37, window.app.canvas, node, byName.steps);
+      byName.text_guidance_scale.value = 7.5;
+      byName.text_guidance_scale.callback?.(
+        7.5,
+        window.app.canvas,
+        node,
+        byName.text_guidance_scale,
+      );
+      byName.audio_guidance_scale.value = 6.5;
+      byName.audio_guidance_scale.callback?.(
+        6.5,
+        window.app.canvas,
+        node,
+        byName.audio_guidance_scale,
+      );
+      byName.stage_1.value = "at2v";
+      byName.stage_1.callback?.("at2v", window.app.canvas, node, byName.stage_1);
+      const imageIndex = node.inputs.findIndex((input) => input.name === "image");
+      node.disconnectInput(imageIndex);
+      const prompt = await window.app.graphToPrompt();
+      const serialized = window.app.graph.serialize();
+      const serializedNode = serialized.nodes.find(
+        (candidate) => String(candidate.id) === String(node.id),
+      );
+      const promptInputs = prompt.output[String(node.id)].inputs;
+      await window.app.queuePrompt(0);
+      return {
+        id: String(node.id),
+        imageLabel: node.inputs[imageIndex].label,
+        imageLink: node.inputs[imageIndex].link,
+        promptInputs,
+        serialized,
+        values: {
+          steps: byName.steps.value,
+          text: byName.text_guidance_scale.value,
+          audio: byName.audio_guidance_scale.value,
+        },
+        widgetOptions: {
+          steps: byName.steps.options,
+          text: byName.text_guidance_scale.options,
+          audio: byName.audio_guidance_scale.options,
+        },
+        workflowValues: serializedNode.widgets_values,
+      };
+    });
+
+    await expect.poll(() => queuedBody).toBeTruthy();
+    expect(at2v.imageLabel).toBe("image (optional for at2v)");
+    expect(at2v.imageLink).toBeNull();
+    expect(at2v.values).toEqual({ steps: 8, text: 1, audio: 1 });
+    for (const options of Object.values(at2v.widgetOptions)) {
+      expect(options.disabled).toBe(true);
+      expect(options.min).toBe(options.max);
+    }
+    expect(at2v.workflowValues.slice(4, 7)).toEqual([8, 1, 1]);
+    expect(at2v.promptInputs).toMatchObject({
+      stage_1: "at2v",
+      steps: 8,
+      text_guidance_scale: 1,
+      audio_guidance_scale: 1,
+    });
+    expect(at2v.promptInputs).not.toHaveProperty("image");
+    expect(queuedBody.prompt[at2v.id].inputs).toMatchObject(at2v.promptInputs);
+
+    const reloaded = await page.evaluate(async ({ serialized, id }) => {
+      await window.app.loadGraphData(serialized, true, true, null, {
+        deferWarnings: true,
+        silentAssetErrors: true,
+        skipAssetScans: true,
+      });
+      const node = window.app.graph._nodes.find((candidate) => String(candidate.id) === id);
+      const stage = node.widgets.find((widget) => widget.name === "stage_1");
+      const imageInput = node.inputs.find((input) => input.name === "image");
+      const prompt = await window.app.graphToPrompt();
+      window.app.canvas.selectNode(node);
+      stage.value = "ai2v";
+      stage.callback?.("ai2v", window.app.canvas, node, stage);
+      return {
+        ai2vLabel: imageInput.label,
+        at2vPrompt: prompt.output[id].inputs,
+        workflowValues: node.serialize().widgets_values,
+      };
+    }, at2v);
+    expect(reloaded.at2vPrompt).toMatchObject({
+      stage_1: "at2v",
+      steps: 8,
+      text_guidance_scale: 1,
+      audio_guidance_scale: 1,
+    });
+    expect(reloaded.at2vPrompt).not.toHaveProperty("image");
+    expect(reloaded.workflowValues.slice(4, 7)).toEqual([8, 1, 1]);
+    expect(reloaded.ai2vLabel).toBe("image (required for ai2v)");
+
+    await openRightSidePanel(page);
+    await expect(page.getByText("steps (fixed Avatar 1.5 distill)", { exact: true })).toBeVisible();
+    await page.evaluate(async () => {
+      await window.app.ui.settings.setSettingValueAsync("Comfy.VueNodes.Enabled", true);
+    });
+    await expect.poll(() => page.evaluate(() => window.LiteGraph.vueNodesMode)).toBe(true);
+    const vueNode = page.locator(`[data-node-id="${at2v.id}"]`);
+    await expect(vueNode).toContainText("fixed Avatar 1.5 distill");
+
+    await page.unroute("**/prompt");
+    let rejectedBody;
+    await page.route("**/prompt", async (route) => {
+      rejectedBody = route.request().postDataJSON();
+      const detail = "stage_1='ai2v' requires a connected image input.";
+      await route.fulfill({
+        body: JSON.stringify({
+          error: {
+            type: "prompt_outputs_failed_validation",
+            message: "Prompt outputs failed validation",
+            details: detail,
+          },
+          node_errors: {
+            [at2v.id]: {
+              class_type: "LongCat_Video_SM_Sampler",
+              dependent_outputs: [],
+              errors: [
+                {
+                  type: "custom_validation_failed",
+                  message: "Custom validation failed for node",
+                  details: `stage_1 - ${detail}`,
+                  extra_info: { input_name: "stage_1" },
+                },
+              ],
+            },
+          },
+          number: 2,
+        }),
+        contentType: "application/json",
+        status: 200,
+      });
+    });
+    await page.evaluate(async () => {
+      await window.app.queuePrompt(0);
+    });
+    await expect.poll(() => rejectedBody).toBeTruthy();
+    expect(rejectedBody.prompt[at2v.id].inputs).toMatchObject({
+      stage_1: "ai2v",
+      steps: 8,
+      text_guidance_scale: 1,
+      audio_guidance_scale: 1,
+    });
+    expect(rejectedBody.prompt[at2v.id].inputs).not.toHaveProperty("image");
+    await expect(page.getByTestId("error-overlay")).toBeVisible();
+    await expect(page.getByTestId("error-overlay-messages")).toContainText(
+      "Resolve them before running the workflow.",
+    );
+    await page.getByTestId("error-overlay-see-errors").click();
+    await expect(page.getByText("A node rejected one or more input values.", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "LongCat Avatar Sampler - stage_1", exact: true }),
+    ).toBeVisible();
+  });
+
+  test("preserves the sampler contract through subgraph conversion and reload", async ({ page }) => {
+    await loadPublicWorkflow(page);
+    const converted = await page.evaluate(async () => {
+      const sampler = window.app.graph._nodes.find(
+        (candidate) => candidate.comfyClass === "LongCat_Video_SM_Sampler",
+      );
+      const result = window.app.graph.convertToSubgraph(new Set([sampler]));
+      const inner = result.subgraph.nodes.find(
+        (candidate) => candidate.comfyClass === "LongCat_Video_SM_Sampler",
+      );
+      const byName = Object.fromEntries(inner.widgets.map((widget) => [widget.name, widget]));
+      byName.steps.value = 42;
+      byName.text_guidance_scale.value = 9;
+      byName.audio_guidance_scale.value = 8;
+      const serialized = window.app.graph.rootGraph.serialize();
+      const definition = serialized.definitions.subgraphs.find(
+        ({ id }) => String(id) === String(result.subgraph.id),
+      );
+      const serializedInner = definition.nodes.find(
+        ({ id }) => String(id) === String(inner.id),
+      );
+      const before = {
+        hostId: String(result.node.id),
+        hostInputNames: result.node.inputs.map(({ name }) => name),
+        imageLabel: inner.inputs.find(({ name }) => name === "image")?.label,
+        subgraphId: String(result.subgraph.id),
+        values: serializedInner.widgets_values,
+      };
+      const legacySerialized = structuredClone(serialized);
+      const legacyDefinition = legacySerialized.definitions.subgraphs.find(
+        ({ id }) => String(id) === before.subgraphId,
+      );
+      const legacyInner = legacyDefinition.nodes.find(
+        ({ type }) => type === "LongCat_Video_SM_Sampler",
+      );
+      legacyInner.widgets_values[4] = 45;
+      legacyInner.widgets_values[5] = 9.5;
+      legacyInner.widgets_values[6] = 8.5;
+      await window.app.loadGraphData(legacySerialized, true, true, null, {
+        deferWarnings: true,
+        silentAssetErrors: true,
+        skipAssetScans: true,
+      });
+      const roundTripped = window.app.graph.rootGraph.serialize();
+      const reloadedDefinition = roundTripped.definitions.subgraphs.find(
+        ({ id }) => String(id) === before.subgraphId,
+      );
+      const reloadedInner = reloadedDefinition.nodes.find(
+        ({ type }) => type === "LongCat_Video_SM_Sampler",
+      );
+      return {
+        ...before,
+        reloadedValues: reloadedInner.widgets_values,
+        reloadedHostInputs: roundTripped.nodes
+          .find(({ id }) => String(id) === before.hostId)
+          .inputs.map(({ name }) => name),
+      };
+    });
+
+    expect(converted.imageLabel).toBe("image (required for ai2v)");
+    expect(converted.hostInputNames).toContain("image");
+    expect(converted.reloadedHostInputs).toEqual(converted.hostInputNames);
+    expect(converted.values.slice(4, 7)).toEqual([8, 1, 1]);
+    expect(converted.reloadedValues.slice(4, 7)).toEqual([8, 1, 1]);
+  });
+
+  test("current Core sampler rejects an ai2v prompt without image during queue validation", async ({
+    page,
+  }) => {
+    await loadPublicWorkflow(page);
+    const response = await page.request.post("/prompt", {
+      data: {
+        client_id: "sampler-validation-only",
+        prompt: {
+          "109": {
+            class_type: "LongCat_Video_SM_Sampler",
+            inputs: {
+              stage_1: "ai2v",
+              resolution: "480p",
+              seed: 0,
+              steps: 8,
+              text_guidance_scale: 1,
+              audio_guidance_scale: 1,
+              ref_img_index: 10,
+              mask_frame_range: 3,
+              block_num: 1,
+              mux_audio_path: "",
+              offload_device: "cpu",
+              debug_mode: false,
+            },
+          },
+          "110": {
+            class_type: "PreviewImage",
+            inputs: { images: ["109", 0] },
+          },
+        },
+      },
+    });
+    expect(response.status()).toBe(400);
+    const body = await response.json();
+    const samplerErrors = body.node_errors?.["109"]?.errors ?? [];
+    expect(samplerErrors.map(({ details }) => details).join("\n")).toContain(
+      "requires a connected image",
+    );
+  });
+
   test("Crop Preview submits only its explicit Core preview sink", async ({ page }) => {
     await loadPublicWorkflow(page);
     let requestBody;

@@ -105,14 +105,28 @@ class WorkflowContractTests(unittest.TestCase):
     def test_sampler_source_exposes_bounded_distill_values(self):
         source = NODE_SOURCE_PATH.read_text(encoding="utf-8")
 
-        self.assertIn('io.Int.Input("steps", default=OFFICIAL_V15_DISTILL_STEPS', source)
-        self.assertIn("min=AVATAR_MIN_INFERENCE_STEPS", source)
-        self.assertIn("max=AVATAR_MAX_INFERENCE_STEPS", source)
-        self.assertIn('io.Float.Input("text_guidance_scale", default=OFFICIAL_V15_DISTILL_TEXT_CFG', source)
-        self.assertIn('io.Float.Input("audio_guidance_scale", default=OFFICIAL_V15_DISTILL_AUDIO_CFG', source)
-        self.assertIn("max=AVATAR_MAX_GUIDANCE_SCALE", source)
+        self.assertIn('"steps",', source)
+        self.assertIn("default=OFFICIAL_V15_DISTILL_STEPS", source)
+        self.assertIn("min=OFFICIAL_V15_DISTILL_STEPS", source)
+        self.assertIn("max=OFFICIAL_V15_DISTILL_STEPS", source)
+        self.assertIn('"text_guidance_scale",', source)
+        self.assertIn("default=OFFICIAL_V15_DISTILL_TEXT_CFG", source)
+        self.assertIn('"audio_guidance_scale",', source)
+        self.assertIn("default=OFFICIAL_V15_DISTILL_AUDIO_CFG", source)
+        self.assertIn("optional=True", source)
         self.assertNotIn('io.Boolean.Input("save_video"', source)
         self.assertNotIn('io.String.Input("video_prefix"', source)
+
+    def test_sampler_frontend_contract_is_recursive_and_version_agnostic(self):
+        source = Path("js/longcat_sampler_contract.js").read_text(encoding="utf-8")
+
+        self.assertIn("beforeConfigureGraph", source)
+        self.assertIn("definitions?.subgraphs", source)
+        self.assertIn("serializeValue", source)
+        self.assertIn("image (optional for at2v)", source)
+        self.assertIn("image (required for ai2v)", source)
+        for forbidden in ("1.48.7", "1.50.3", "0.31.0", "package_version"):
+            self.assertNotIn(forbidden, source)
 
     def test_public_workflow_exists_and_parses(self):
         self.assertTrue(WORKFLOW_PATH.is_file(), WORKFLOW_PATH)

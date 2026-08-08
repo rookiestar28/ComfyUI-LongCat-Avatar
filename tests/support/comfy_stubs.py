@@ -27,6 +27,8 @@ class FakePort:
     step: Any = None
     multiline: bool | None = None
     optional: bool = False
+    tooltip: str | None = None
+    extra_dict: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,7 @@ class _PortFactory:
             direction="input",
             port_type=self.port_type,
             name=name,
+            display_name=kwargs.get("display_name"),
             options=kwargs.get("options"),
             default=kwargs.get("default"),
             min=kwargs.get("min"),
@@ -65,6 +68,8 @@ class _PortFactory:
             step=kwargs.get("step"),
             multiline=kwargs.get("multiline"),
             optional=bool(kwargs.get("optional", False)),
+            tooltip=kwargs.get("tooltip"),
+            extra_dict=kwargs.get("extra_dict"),
         )
 
     def Output(self, display_name: str | None = None, **kwargs: Any) -> FakePort:
