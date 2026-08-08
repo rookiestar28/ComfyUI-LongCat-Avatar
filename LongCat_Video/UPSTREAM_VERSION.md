@@ -24,12 +24,16 @@ The following paths are local ComfyUI integration and contract layers:
 - `LongCat_Video/audio_contract.py`
 - `LongCat_Video/audio_crop.py`
 - `LongCat_Video/attention_contract.py`
+- `LongCat_Video/avatar_runtime_boundary.py`
 - `LongCat_Video/bbox_contract.py`
 - `LongCat_Video/checkpoint_contract.py`
 - `LongCat_Video/debug_profile.py`
 - `LongCat_Video/layer_streaming.py`
+- `LongCat_Video/memory_lifecycle.py`
 - `LongCat_Video/model_contract.py`
 - `LongCat_Video/model_loading_contract.py`
+- `LongCat_Video/mux_audio_contract.py`
+- `LongCat_Video/official_asset_provenance.py`
 - `LongCat_Video/performance_contract.py`
 - `LongCat_Video/sampler_contract.py`
 - `LongCat_Video/scheduler_contract.py`
@@ -43,7 +47,9 @@ Local patches are allowed only when they serve the ComfyUI integration contract:
 - ComfyUI node input/output adaptation.
 - Avatar 1.5 checkpoint and sharded-weight loading.
 - Official text/audio conditioning parity.
-- CUDA runtime, attention backend, and memory/offload controls.
+- CUDA runtime, attention backend, host-memory coexistence, and memory/offload controls.
+- Native ComfyUI audio muxing with a bounded legacy media-path compatibility boundary.
+- Immutable official asset provenance and atomic sharded-checkpoint integrity validation.
 - CPU-runnable contract tests and validation guards.
 - Public documentation and workflow compatibility.
 

@@ -1,5 +1,8 @@
 # LongCat-Video
 
+> [!NOTE]
+> This is the embedded upstream LongCat-Video model card. For supported ComfyUI custom-node installation, dependencies, model folders, workflows, and compatibility limits, use the repository [README](../README.md). Do not apply the standalone upstream environment commands below directly to an existing ComfyUI environment. The embedded-source boundary is documented in [UPSTREAM_VERSION.md](UPSTREAM_VERSION.md).
+
 <div align="center">
   <img src="assets/longcat-video_logo.svg" width="45%" alt="LongCat-Video" />
 </div>

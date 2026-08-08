@@ -15,6 +15,19 @@ This repository adapts the official Avatar 1.5 pipeline to ComfyUI. It focuses o
 
 <details>
 
+<summary><strong>Current ComfyUI compatibility and runtime reliability update</strong></summary>
+
+- Validated all nine nodes and the example workflow against current ComfyUI Core and both bundled and tracked frontend versions.
+- Hardened official sharded checkpoint loading with immutable source revisions plus index, shard, tensor-key, dtype, shape, and byte-total checks.
+- Refreshed the model source selector and Audio Crop preview for current frontend widgets, panels, subgraphs, and Vue Nodes.
+- Made Avatar 1.5 sampler controls reflect the effective distill values, kept image-free `at2v`, and added preferred native ComfyUI `AUDIO` muxing with a bounded legacy-path fallback.
+- Coordinated the self-managed LongCat model lifecycle with ComfyUI memory pressure handling and consolidated shared single/multi-avatar runtime behavior.
+- Added deterministic release-archive checks and clarified that Registry or Git custom-node directories—not standalone wheels—are the supported distribution format.
+
+</details>
+
+<details>
+
 <summary><strong>Desktop installation and workflow reliability refreshed in 0.2.5</strong></summary>
 
 - Fixed fresh-install startup failures by removing the undeclared Loguru dependency and loading optional Triton-backed block-sparse attention only when selected.
@@ -206,7 +219,7 @@ Automatic download coverage:
 | `official_sharded` | `LongCat-Video-Avatar-1.5/base_model/diffusion_pytorch_model.safetensors.index.json` | Official `base_model/` index and all referenced shards |
 | `official_int8_sharded` | `LongCat-Video-Avatar-1.5/base_model_int8/quantized_model.safetensors.index.json` | Official `base_model_int8/` index, `quantization_config.json`, and all referenced shards |
 
-Single-file mode loads the default merged/community DiT filename from `ComfyUI/models/diffusion_models/`. Official sharded modes validate the checkpoint index JSON, required config files, and every shard referenced by the index before inference begins.
+Single-file mode loads the default merged/community DiT filename from `ComfyUI/models/diffusion_models/`. Official sharded modes pin automatic downloads to immutable source revisions and validate the checkpoint index JSON, required config files, every referenced shard, tensor-key coverage, allowed dtype, model shape compatibility, and declared tensor byte total before applying the state dictionary.
 
 GGUF remains unsupported and is not exposed as a model-node selector.
 
@@ -367,6 +380,8 @@ If `p_box` is empty, the node still builds audio conditioning, but it does not p
 - `mux_audio_path`: deprecated compatibility input for existing workflows. During the migration window it accepts only readable supported media inside the current ComfyUI input, output, or temp directory. Leave both mux inputs empty to return image frames with an empty `video_path`; connecting native audio and setting the legacy path at the same time is an error.
 - The example workflow connects cropped native audio to both the sampler mux input and the Core CreateVideo path so each route is visible. Disconnect one route before queueing if you want only one saved video.
 - `debug_mode`: when enabled on `LongCat Avatar Sampler`, prints detailed phase timing, CUDA synchronization, and memory counters around cache cleanup, runtime-plan setup, generation, cleanup, and video muxing.
+
+The aggregate LongCat pipeline is self-managed rather than registered as a ComfyUI-managed model patcher. Before LongCat placement begins, it estimates the DiT, LoRA, and VAE allocation and asks ComfyUI's public memory-management boundary to free host-owned model memory. LongCat generation is serialized so overlapping runs cannot corrupt placement or cleanup state. These safeguards improve host coexistence; they are not a claim that peak generation memory or generation time was reduced.
 
 Alternate scheduler controls are not exposed. Reference-wrapper scheduler names such as `longcat_distill_euler` are not adopted unless official Avatar 1.5 parity is proven with source comparison and tests.
 
