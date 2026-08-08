@@ -136,7 +136,9 @@ class AvatarModelContractTests(unittest.TestCase):
             self.assertEqual(contract.checkpoint_subfolder, "base_model")
             self.assertFalse(contract.use_int8)
             self.assertEqual(contract.checkpoint_shard_paths, (shard,))
-            self.assertEqual(resolve_dit_load_plan(contract).loader_kind, "official_sharded")
+            plan = resolve_dit_load_plan(contract)
+            self.assertEqual(plan.loader_kind, "official_sharded")
+            self.assertEqual(plan.index_path, contract.checkpoint_index_path)
 
     def test_dit_load_plan_selects_expected_loader_branches(self):
         with tempfile.TemporaryDirectory() as root:
@@ -187,6 +189,7 @@ class AvatarModelContractTests(unittest.TestCase):
             self.assertEqual(plan.loader_kind, "official_sharded_int8")
             self.assertIsNone(plan.single_file)
             self.assertEqual(plan.checkpoint_root, checkpoint)
+            self.assertEqual(plan.index_path, official_int8.checkpoint_index_path)
 
     def test_int8_rejected_for_unsupported_model_type(self):
         with self.assertRaisesRegex(ValueError, "INT8 inference is only supported"):

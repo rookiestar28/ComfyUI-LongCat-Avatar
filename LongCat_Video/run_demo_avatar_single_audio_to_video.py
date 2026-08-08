@@ -26,7 +26,7 @@ from .model_contract import (
     resolve_avatar_model_contract,
     validate_state_dict_result,
 )
-from .model_loading_contract import resolve_dit_load_plan
+from .model_loading_contract import load_indexed_safetensors_state_dict, resolve_dit_load_plan
 from .attention_contract import (
     apply_attention_mode_to_config,
     attention_mode_config_overrides,
@@ -64,13 +64,6 @@ import librosa
 from .longcat_video.audio_process import get_audio_encoder, get_audio_feature_extractor
 # from .longcat_video.audio_process.torch_utils import save_video_ffmpeg
 from safetensors.torch import load_file as safe_load
-
-
-def _load_sharded_state_dict(shard_paths):
-    state_dict = {}
-    for shard_path in shard_paths:
-        state_dict.update(safe_load(shard_path, device="cpu"))
-    return state_dict
 
 def torch_gc():
     torch.cuda.empty_cache()
@@ -183,7 +176,12 @@ def load_longcat_video_model(model_path,vae_path,distill_checkpoint_path="", nod
                 # Diffusers ConfigMixin requires the config dict as the first positional argument.
                 dit=LongCatVideoAvatarTransformer3DModel.from_config(config)
             sd=(
-                _load_sharded_state_dict(load_plan.shard_paths)
+                load_indexed_safetensors_state_dict(
+                    load_plan.index_path,
+                    load_plan.shard_paths,
+                    allowed_dtypes=("torch.bfloat16",),
+                    expected_state=dit.state_dict(),
+                )
                 if load_plan.loader_kind == "official_sharded"
                 else safe_load(contract.model_path, device="cpu")
             )
