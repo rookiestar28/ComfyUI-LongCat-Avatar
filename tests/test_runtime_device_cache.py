@@ -1,6 +1,5 @@
 from pathlib import Path
 import importlib.util
-import logging
 import sys
 import types
 import unittest
@@ -27,6 +26,7 @@ class FakeModelManagement:
     def __init__(self):
         self.models = []
         self.soft_empty_cache_calls = 0
+        self.unload_all_models_calls = 0
         self.runtime_device = "cuda:2"
 
     def get_torch_device(self):
@@ -37,6 +37,9 @@ class FakeModelManagement:
 
     def soft_empty_cache(self):
         self.soft_empty_cache_calls += 1
+
+    def unload_all_models(self):
+        self.unload_all_models_calls += 1
 
 
 class FakeModel:
@@ -61,6 +64,7 @@ class RuntimeDeviceCacheTests(unittest.TestCase):
         fake_model_management.get_torch_device = fake_mm.get_torch_device
         fake_model_management.loaded_models = fake_mm.loaded_models
         fake_model_management.soft_empty_cache = fake_mm.soft_empty_cache
+        fake_model_management.unload_all_models = fake_mm.unload_all_models
         fake_pil = types.ModuleType("PIL")
         fake_pil_image = types.ModuleType("PIL.Image")
         fake_pil_image.fromarray = lambda *args, **kwargs: None
@@ -116,16 +120,19 @@ class RuntimeDeviceCacheTests(unittest.TestCase):
 
         self.assertEqual(model.unpatch_calls, [])
         self.assertEqual(fake_mm.soft_empty_cache_calls, 1)
-        self.assertEqual(fake_torch.empty_cache_calls, 1)
+        self.assertEqual(fake_torch.empty_cache_calls, 0)
+        self.assertEqual(fake_mm.unload_all_models_calls, 0)
 
-    def test_clear_cache_warning_for_targeted_unpatch_failure(self):
+    def test_explicit_host_unload_delegates_to_core_without_direct_unpatch(self):
         module, fake_mm, _ = self.load_node_utils()
-        fake_mm.models = [FakeModel(should_raise=True)]
+        model = FakeModel(should_raise=True)
+        fake_mm.models = [model]
 
-        with self.assertLogs(level=logging.WARNING) as logs:
-            module.clear_comfyui_cache(unload_loaded_models=True)
+        module.clear_comfyui_cache(unload_loaded_models=True)
 
-        self.assertIn("could not unpatch", "\n".join(logs.output))
+        self.assertEqual(fake_mm.unload_all_models_calls, 1)
+        self.assertEqual(fake_mm.soft_empty_cache_calls, 0)
+        self.assertEqual(model.unpatch_calls, [])
 
     def test_node_source_has_no_module_level_device_hardcoding(self):
         source = (REPO_ROOT / "LongCat_Video_node.py").read_text(encoding="utf-8")

@@ -31,6 +31,7 @@ from .LongCat_Video.performance_contract import (
     build_runtime_plan,
     cleanup_runtime_plan,
 )
+from .LongCat_Video.memory_lifecycle import attach_self_managed_lifecycle, open_runtime_lease
 from .LongCat_Video.sampler_contract import build_audio_window_payload, build_sampler_execution_request
 from .LongCat_Video.text_conditioning import (
     DEFAULT_OFFICIAL_TEXT_ENCODER_ROOT,
@@ -146,7 +147,6 @@ class LongCat_Video_SM_Model(io.ComfyNode):
             )
     @classmethod
     def execute(cls, inference_weight_mode,attention_mode,auto_download_missing_weights,vae,lora) -> io.NodeOutput:
-        clear_comfyui_cache()
         diffusion_models = _resolve_single_file_model_name(inference_weight_mode)
         dit_path=folder_paths.get_full_path("diffusion_models",diffusion_models) if diffusion_models is not None else None
         vae_path=folder_paths.get_full_path("vae",vae) if vae != "none" else None
@@ -179,6 +179,7 @@ class LongCat_Video_SM_Model(io.ComfyNode):
                 checkpoint_source=inference_weight_mode,
                 attention_mode=attention_mode,
             )
+        attach_self_managed_lifecycle(model)
         return io.NodeOutput(model)
 
 
@@ -217,8 +218,6 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
     def execute(cls, model,te_cond,au_cond,image,stage_1,resolution, seed, steps,text_guidance_scale,audio_guidance_scale,ref_img_index,mask_frame_range,block_num,mux_audio_path,offload_device="cpu",debug_mode=False,) -> io.NodeOutput:
         runtime_device = get_runtime_device()
         debug_profile = LongCatDebugProfiler(bool(debug_mode), label="sampler", device=runtime_device)
-        with debug_profile.phase("clear_comfyui_cache"):
-            clear_comfyui_cache()
         with debug_profile.phase("validate_inputs"):
             request = build_sampler_execution_request(
                 au_cond,
@@ -248,9 +247,21 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
                 f"offload_dit_after_generate={getattr(runtime_plan, 'offload_dit_after_generate', 'unknown')}, "
                 f"vae_offload_device={getattr(runtime_plan, 'vae_offload_device', request.offload_device)}"
             )
-        with debug_profile.phase("apply_runtime_plan"):
-            apply_runtime_plan(model, runtime_plan)
-        try:
+        def apply_profiled_runtime(active_model, active_plan):
+            with debug_profile.phase("apply_runtime_plan"):
+                apply_runtime_plan(active_model, active_plan)
+
+        def cleanup_profiled_runtime(active_model, active_plan):
+            with debug_profile.phase("cleanup_runtime_plan"):
+                cleanup_runtime_plan(active_model, active_plan)
+
+        runtime_lease = open_runtime_lease(
+            model,
+            runtime_plan,
+            apply_runtime=apply_profiled_runtime,
+            cleanup_runtime=cleanup_profiled_runtime,
+        )
+        with runtime_lease:
             with debug_profile.phase("prepare_image"):
                 cond_image = tensor2image(image)
             with debug_profile.phase("generate", mode=request.mode):
@@ -262,9 +273,6 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
                     image=generate(model,au_cond,te_cond,runtime_device,request.seed,request.stage_1,cond_image,request.resolution,
                         request.text_guidance_scale,request.audio_guidance_scale,request.steps,request.ref_img_index,request.mask_frame_range,
                         model.use_distill,debug_profile=debug_profile.child("single"))
-        finally:
-            with debug_profile.phase("cleanup_runtime_plan"):
-                cleanup_runtime_plan(model, runtime_plan, empty_cache=torch.cuda.empty_cache)
         with debug_profile.phase("save_muxed_video", enabled=bool(request.mux_audio_path), mode=request.mode):
             video_path = save_muxed_video(
                 image,

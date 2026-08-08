@@ -2,8 +2,6 @@
 # -*- coding: UTF-8 -*-
 import os
 import torch
-import gc
-import logging
 import comfy.model_management as mm
 from PIL import Image
 import numpy as np
@@ -41,11 +39,6 @@ def get_runtime_device():
     return mm.get_torch_device()
 
 
-def _cuda_empty_cache():
-    if hasattr(torch, "cuda") and torch.cuda.is_available():
-        torch.cuda.empty_cache()
-
-
 def _cuda_max_memory_allocated():
     if hasattr(torch, "cuda") and torch.cuda.is_available():
         return torch.cuda.max_memory_allocated()
@@ -54,20 +47,12 @@ def _cuda_max_memory_allocated():
 
 def clear_comfyui_cache(unload_loaded_models=False):
     if unload_loaded_models:
-        for pipe in mm.loaded_models():
-            try:
-                pipe.unpatch_model(device_to=torch.device("cpu"))
-            except Exception as exc:
-                logging.warning("LongCat cache cleanup could not unpatch a loaded model: %s", exc)
-    mm.soft_empty_cache()
-    _cuda_empty_cache()
+        # CRITICAL: Core must unload its own patchers; direct unpatch bypasses loaded-model bookkeeping.
+        mm.unload_all_models()
+    else:
+        mm.soft_empty_cache()
     max_gpu_memory = _cuda_max_memory_allocated()
     print(f"After Max GPU memory allocated: {max_gpu_memory / 1000 ** 3:.2f} GB")
-
-def gc_cleanup():
-    gc.collect()
-    _cuda_empty_cache()
-
 
 def phi2narry(img):
     img = torch.from_numpy(np.array(img).astype(np.float32) / 255.0).unsqueeze(0)

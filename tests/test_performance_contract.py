@@ -73,8 +73,6 @@ class PerformanceContractTests(unittest.TestCase):
     def test_block_zero_uses_eager_full_load_and_cleanup(self):
         plan = build_runtime_plan("cuda:0", 0)
         model = FakeModel()
-        empty_cache_calls = []
-
         apply_runtime_plan(model, plan)
 
         self.assertIsNone(plan.streaming_prefetch_count)
@@ -85,19 +83,19 @@ class PerformanceContractTests(unittest.TestCase):
         self.assertEqual(model.vae_offload_device, "cpu")
         self.assertFalse(model.dit.lora_runtime_offload)
 
-        cleanup_runtime_plan(model, plan, empty_cache=lambda: empty_cache_calls.append("empty"))
+        cleanup_runtime_plan(model, plan)
 
-        self.assertEqual(model.calls, [("vae_to", "cuda:0"), ("to", "cuda:0"), ("to", "cpu")])
+        self.assertEqual(
+            model.calls,
+            [("vae_to", "cuda:0"), ("to", "cuda:0"), ("to", "cpu"), ("vae_to", "cpu")],
+        )
         self.assertTrue(model.dit.lora_runtime_offload)
-        self.assertEqual(empty_cache_calls, ["empty"])
 
     def test_positive_block_uses_streaming_prefetch_without_dit_offload(self):
         plan = build_runtime_plan(SimpleNamespace(type="cuda", index=0), 3, "cuda")
         model = FakeModel()
-        empty_cache_calls = []
-
         apply_runtime_plan(model, plan)
-        cleanup_runtime_plan(model, plan, empty_cache=lambda: empty_cache_calls.append("empty"))
+        cleanup_runtime_plan(model, plan)
 
         self.assertEqual(plan.streaming_prefetch_count, 3)
         self.assertFalse(plan.move_dit_to_device)
@@ -106,8 +104,7 @@ class PerformanceContractTests(unittest.TestCase):
         self.assertEqual(model.streaming_prefetch_count, 3)
         self.assertEqual(model.vae_offload_device, "cuda")
         self.assertTrue(model.dit.lora_runtime_offload)
-        self.assertEqual(model.calls, [("vae_to", "cuda:0")])
-        self.assertEqual(empty_cache_calls, [])
+        self.assertEqual(model.calls, [("vae_to", "cuda:0"), ("vae_to", "cuda:0")])
 
     def test_avatar_lora_forward_keeps_full_load_resident_guard(self):
         source = Path("LongCat_Video/longcat_video/modules/avatar/longcat_video_dit_avatar.py").read_text(

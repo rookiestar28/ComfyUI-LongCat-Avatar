@@ -228,9 +228,42 @@ class NodeSchemaContractTests(unittest.TestCase):
                 node_module._resolve_official_checkpoint_name("official_int8_sharded"),
                 "LongCat-Video-Avatar-1.5/base_model_int8/quantized_model.safetensors.index.json",
             )
-
             with self.assertRaisesRegex(ValueError, "Unsupported inference_weight_mode"):
                 node_module._resolve_single_file_model_name("bad_mode")
+
+    def test_model_loader_attaches_lifecycle_only_after_successful_construction(self):
+        with loaded_longcat_node_module() as node_module:
+            attached = []
+            model = SimpleNamespace()
+            node_module.load_longcat_video_model = lambda *args, **kwargs: model
+            node_module.attach_self_managed_lifecycle = lambda value: attached.append(value)
+
+            output = node_module.LongCat_Video_SM_Model.execute(
+                "single_file_safetensors",
+                "auto",
+                True,
+                "none",
+                "none",
+            )
+
+            self.assertEqual(output, (model,))
+            self.assertEqual(attached, [model])
+
+            attached.clear()
+
+            def fail_load(*args, **kwargs):
+                raise RuntimeError("load failed")
+
+            node_module.load_longcat_video_model = fail_load
+            with self.assertRaisesRegex(RuntimeError, "load failed"):
+                node_module.LongCat_Video_SM_Model.execute(
+                    "single_file_safetensors",
+                    "auto",
+                    True,
+                    "none",
+                    "none",
+                )
+            self.assertEqual(attached, [])
 
     def test_sampler_schema_exposes_official_distill_and_video_defaults(self):
         with loaded_longcat_node_module() as node_module:
@@ -294,6 +327,29 @@ class NodeSchemaContractTests(unittest.TestCase):
             node_module.build_runtime_plan = fake_build_runtime_plan
             node_module.apply_runtime_plan = lambda *args, **kwargs: None
             node_module.cleanup_runtime_plan = lambda *args, **kwargs: None
+
+            class FakeRuntimeLease:
+                def __init__(self, apply_runtime, cleanup_runtime):
+                    self.apply_runtime = apply_runtime
+                    self.cleanup_runtime = cleanup_runtime
+                    self.closed = False
+
+                def __enter__(self):
+                    self.apply_runtime(model, plan)
+                    return self
+
+                def close(self):
+                    if not self.closed:
+                        self.cleanup_runtime(model, plan)
+                        self.closed = True
+
+                def __exit__(self, exc_type, exc, traceback):
+                    self.close()
+                    return False
+
+            node_module.open_runtime_lease = lambda *args, **kwargs: FakeRuntimeLease(
+                kwargs["apply_runtime"], kwargs["cleanup_runtime"]
+            )
             node_module.tensor2image = lambda value: value
             node_module.generate = lambda *args, **kwargs: "frames"
 

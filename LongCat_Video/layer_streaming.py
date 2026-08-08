@@ -26,7 +26,6 @@ import functools
 import itertools
 import logging
 from typing import Any,TypeVar
-import gc
 import torch
 from torch import nn
 from contextlib import contextmanager
@@ -36,11 +35,6 @@ logger = logging.getLogger(__name__)
 _M = TypeVar("_M", bound=torch.nn.Module)
 T = TypeVar("T")
 
-
-def cleanup_memory() -> None:
-    gc.collect()
-    torch.cuda.empty_cache()
-    torch.cuda.synchronize()
 
 # LayerStreamingWrapper from https://github.com/Lightricks/LTX-2
 
@@ -162,13 +156,6 @@ def _streaming_model(
         yield wrapped  # type: ignore[misc]
     finally:
         wrapped.teardown()
-        cleanup_memory()
-        torch.cuda.synchronize(device=target_device)
-        try:
-            if hasattr(torch._C, "_host_emptyCache"):
-                torch._C._host_emptyCache()
-        except Exception:
-            print("Host empty cache cleanup failed; ignoring.", exc_info=True)
 
 
 
@@ -190,17 +177,6 @@ def _streaming_model_(
         yield wrapped  # type: ignore[misc]
     finally:
         wrapped.teardown()
-        cleanup_memory()
-        # Flush the host (pinned) memory cache so that freed pinned pages are
-        # returned to the OS.  Without this, sequential streaming models
-        # (e.g. text encoder then transformer) exhaust host memory because the
-        # CachingHostAllocator keeps freed blocks cached indefinitely.
-        torch.cuda.synchronize(device=target_device)
-        try:
-            if hasattr(torch._C, "_host_emptyCache"):
-                torch._C._host_emptyCache()
-        except Exception:
-            print("Host empty cache cleanup failed; ignoring.", exc_info=True)
 
 
 def _resolve_attr(module: nn.Module, dotted_path: str) -> nn.ModuleList:

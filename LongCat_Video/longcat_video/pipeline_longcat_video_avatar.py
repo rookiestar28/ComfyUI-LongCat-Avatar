@@ -1781,6 +1781,16 @@ class LongCatVideoAvatarPipeline:
         #             lora.to(device, non_blocking=True)
         return self
 
+    def dit_to(self, device: str | torch.device):
+        """Move only the self-managed DiT and its non-registered LoRA modules."""
+        if self.dit is not None:
+            self.dit = self.dit.to(device, non_blocking=True)
+            if hasattr(self.dit, 'lora_dict') and self.dit.lora_dict:
+                for lora_network in self.dit.lora_dict.values():
+                    for lora in lora_network.loras:
+                        lora.to(device, non_blocking=True)
+        return self
+
     def to(self, device: str | torch.device):
         """
         Move pipeline to specified device.
@@ -1792,12 +1802,7 @@ class LongCatVideoAvatarPipeline:
             Self
         """
         self.device = device
-        if self.dit is not None:
-            self.dit = self.dit.to(device, non_blocking=True)
-            if hasattr(self.dit, 'lora_dict') and self.dit.lora_dict:
-                for lora_key, lora_network in self.dit.lora_dict.items():
-                    for lora in lora_network.loras:
-                        lora.to(device, non_blocking=True)
+        self.dit_to(device)
         if self.text_encoder is not None:
             self.text_encoder = self.text_encoder.to(device, non_blocking=True)
         if self.vae is not None:

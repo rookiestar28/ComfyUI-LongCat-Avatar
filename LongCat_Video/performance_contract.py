@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 
 MAX_STREAMING_PREFETCH_BLOCKS = 64
@@ -184,7 +184,11 @@ def apply_runtime_plan(model: Any, plan: AvatarRuntimePlan) -> None:
     if plan.vae_to_device:
         model.vae_to(plan.device)
     if plan.move_dit_to_device:
-        model.to(plan.device)
+        dit_to = getattr(model, "dit_to", None)
+        if callable(dit_to):
+            dit_to(plan.device)
+        else:
+            model.to(plan.device)
     model.streaming_prefetch_count = plan.streaming_prefetch_count
     model.vae_offload_device = plan.vae_offload_device
     dit = getattr(model, "dit", None)
@@ -195,13 +199,16 @@ def apply_runtime_plan(model: Any, plan: AvatarRuntimePlan) -> None:
 def cleanup_runtime_plan(
     model: Any,
     plan: AvatarRuntimePlan,
-    *,
-    empty_cache: Callable[[], None] | None = None,
 ) -> None:
     if plan.offload_dit_after_generate:
-        model.to("cpu")
-        dit = getattr(model, "dit", None)
-        if dit is not None:
-            dit.lora_runtime_offload = True
-        if empty_cache is not None:
-            empty_cache()
+        dit_to = getattr(model, "dit_to", None)
+        if callable(dit_to):
+            dit_to("cpu")
+        else:
+            model.to("cpu")
+    dit = getattr(model, "dit", None)
+    if dit is not None:
+        dit.lora_runtime_offload = True
+    if plan.vae_to_device:
+        vae_target = plan.device if plan.vae_offload_device == "cuda" else "cpu"
+        model.vae_to(vae_target)
