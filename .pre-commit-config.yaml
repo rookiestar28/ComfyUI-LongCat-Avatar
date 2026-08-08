@@ -12,4 +12,4 @@ repos:
       - id: ruff
         name: ruff scoped quality gate
         args: [--config=pyproject.toml]
-        files: ^(LongCat_Video_node\.py|node_utils\.py|__init__\.py|LongCat_Video/(audio_contract|audio_crop|attention_contract|bbox_contract|checkpoint_contract|debug_profile|memory_lifecycle|model_contract|model_loading_contract|mux_audio_contract|performance_contract|sampler_contract|scheduler_contract|text_conditioning|video_output)\.py|tests/.*\.py|scripts/.*\.py)$
+        files: ^(LongCat_Video_node\.py|node_utils\.py|__init__\.py|LongCat_Video/(audio_contract|audio_crop|attention_contract|avatar_runtime_boundary|bbox_contract|checkpoint_contract|debug_profile|memory_lifecycle|model_contract|model_loading_contract|mux_audio_contract|performance_contract|sampler_contract|scheduler_contract|text_conditioning|video_output)\.py|tests/.*\.py|scripts/.*\.py)$

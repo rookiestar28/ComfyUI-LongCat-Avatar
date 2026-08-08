@@ -1,9 +1,6 @@
 import os
 import json
-import time
-import random
 import uuid
-import shutil
 import PIL.Image
 import numpy as np
 from pathlib import Path
@@ -22,7 +19,6 @@ from .longcat_video.modules.quantization import load_quantized_dit,get_config
 # from .longcat_video.context_parallel import context_parallel_util
 from .model_contract import (
     AVATAR_V15,
-    normalize_sampling_parameters,
     resolve_avatar_model_contract,
     validate_state_dict_result,
 )
@@ -50,14 +46,21 @@ from .audio_contract import (
 )
 from .sampler_contract import (
     expected_output_frames,
-    normalize_seed,
-    resolve_resolution_dimensions,
-    segment_audio_start,
-    trim_output_tensor_to_target_frames,
-    validate_continuation_parameters,
-    validate_output_tensor_contract,
 )
 from .debug_profile import ensure_debug_profiler
+from .avatar_runtime_boundary import (
+    append_continuation_frames,
+    build_audio_center_indices,
+    frames_to_output_tensor,
+    generate_legacy_uid,
+    move_separator_output,
+    pipeline_output_to_frames,
+    prepare_generation_settings,
+    release_cuda_cache,
+    slice_audio_embedding,
+    trim_generated_output,
+    validate_final_output_tensor,
+)
 
 # -------- avatar related --------
 import librosa
@@ -66,8 +69,7 @@ from .longcat_video.audio_process import get_audio_encoder, get_audio_feature_ex
 from safetensors.torch import load_file as safe_load
 
 def torch_gc():
-    torch.cuda.empty_cache()
-    torch.cuda.ipc_collect()
+    release_cuda_cache(torch)
 
 
 def _get_vocal_separator_class():
@@ -81,10 +83,7 @@ def _get_vocal_separator_class():
     return Separator
 
 def generate_random_uid():
-    timestamp_part = str(int(time.time()))[-6:]
-    random_part = str(random.randint(100000, 999999))
-    uid = timestamp_part + random_part
-    return uid
+    return generate_legacy_uid()
 
 def extract_vocal_from_speech(source_path, target_path, vocal_separator, audio_output_dir_temp):
     outputs = vocal_separator.separate(source_path)
@@ -92,12 +91,7 @@ def extract_vocal_from_speech(source_path, target_path, vocal_separator, audio_o
         print("Audio separate failed. Using raw audio.")
         return None
 
-    default_vocal_path = Path(os.path.join(audio_output_dir_temp ,"vocals", f"{outputs[0]}"))
-    default_vocal_path = default_vocal_path.resolve().as_posix()
-    # cmd = f"mv '{default_vocal_path}' '{target_path}'"
-    # os.system(cmd)
-    shutil.move(default_vocal_path, target_path)
-    return target_path
+    return move_separator_output(outputs, target_path, audio_output_dir_temp)
 
 def replace_to_vocal_suffix(raw_speech_path):
     """Replace the suffix of the raw speech path with _vocal.wav"""
@@ -417,35 +411,47 @@ def generate(pipe,condition,te_cond,device,seed,stage_1,cond_image,resolution,
              text_guidance_scale,audio_guidance_scale,num_inference_steps,ref_img_index,mask_frame_range,
              use_distill,model_type=AVATAR_V15,debug_profile=None):
     debug_profile = ensure_debug_profiler(debug_profile)
-    num_frames=93 # 滑动窗口13,硬编码为93确保滑动窗口覆盖整个视频
-    num_cond_frames=13
     audio_stride=condition['audio_stride']
     full_audio_emb=condition['full_audio_emb']
     num_segments=condition['num_segments']
 
+    settings = prepare_generation_settings(
+        pipe=pipe,
+        device=device,
+        seed=seed,
+        resolution=resolution,
+        num_inference_steps=num_inference_steps,
+        text_guidance_scale=text_guidance_scale,
+        audio_guidance_scale=audio_guidance_scale,
+        ref_img_index=ref_img_index,
+        mask_frame_range=mask_frame_range,
+        use_distill=use_distill,
+        fallback_model_type=model_type,
+        torch_module=torch,
+    )
+    num_frames = settings.num_frames
+    num_cond_frames = settings.num_cond_frames
+    height, width = settings.height, settings.width
+    num_inference_steps = settings.num_inference_steps
+    text_guidance_scale = settings.text_guidance_scale
+    audio_guidance_scale = settings.audio_guidance_scale
+    ref_img_index = settings.ref_img_index
+    mask_frame_range = settings.mask_frame_range
+    generator = settings.generator
+
     # prepare audio embedding for the first clip
     with debug_profile.phase("segment_1.audio_slice", num_frames=num_frames, audio_stride=audio_stride):
-        indices = torch.arange(2 * 2 + 1) - 2
-        audio_start_idx = 0
-        audio_end_idx = audio_start_idx + audio_stride * num_frames
-        center_indices = torch.arange(audio_start_idx, audio_end_idx, audio_stride).unsqueeze(1) + indices.unsqueeze(0)
-        center_indices = torch.clamp(center_indices, min=0, max=full_audio_emb.shape[0]-1)
-        audio_emb = full_audio_emb[center_indices][None,...].to(device)
-
-    model_type = getattr(pipe, "model_type", model_type)
-    num_inference_steps, text_guidance_scale, audio_guidance_scale = normalize_sampling_parameters(
-        model_type,
-        use_distill,
-        num_inference_steps,
-        text_guidance_scale,
-        audio_guidance_scale,
-    )
-
-    height, width = resolve_resolution_dimensions(resolution)
-    seed = normalize_seed(seed)
-    ref_img_index, mask_frame_range = validate_continuation_parameters(ref_img_index, mask_frame_range)
-    generator = torch.Generator(device=device)
-    generator.manual_seed(seed)
+        center_indices = build_audio_center_indices(
+            full_audio_frames=full_audio_emb.shape[0],
+            segment_idx=0,
+            audio_stride=audio_stride,
+        )
+        audio_emb = slice_audio_embedding(
+            full_audio_emb,
+            center_indices,
+            device=device,
+            torch_module=torch,
+        )
 
 
     #if local_rank == 0:
@@ -475,14 +481,8 @@ def generate(pipe,condition,te_cond,device,seed,stage_1,cond_image,resolution,
         )
         output, latent = output_tuple
         with debug_profile.phase("segment_1.output_to_cpu_frames"):
-            output = output[0]
-            video = [(output[i] * 255).astype(np.uint8) for i in range(output.shape[0])]
-            video = [PIL.Image.fromarray(img) for img in video]
-
-            #if cp_rank == 0:
-            output_tensor = torch.from_numpy(np.array(video)).float() / 255.0
-            validate_output_tensor_contract(output_tensor)
-        #save_video_ffmpeg(output_tensor, os.path.join(output_dir, "at2v_demo_1"), raw_speech_path, fps=save_fps, quality=5)
+            video = pipeline_output_to_frames(output, numpy_module=np, image_module=PIL.Image)
+            output_tensor = frames_to_output_tensor(video, numpy_module=np, torch_module=torch)
         del output
         with debug_profile.phase("segment_1.torch_gc"):
             torch_gc()
@@ -513,14 +513,8 @@ def generate(pipe,condition,te_cond,device,seed,stage_1,cond_image,resolution,
         )
         output, latent = output_tuple
         with debug_profile.phase("segment_1.output_to_cpu_frames"):
-            output = output[0]
-            video = [(output[i] * 255).astype(np.uint8) for i in range(output.shape[0])]
-            video = [PIL.Image.fromarray(img) for img in video]
-
-            #if cp_rank == 0:
-            output_tensor = torch.from_numpy(np.array(video)).float() / 255.0
-            validate_output_tensor_contract(output_tensor)
-        #save_video_ffmpeg(output_tensor, os.path.join(output_dir, "ai2v_demo_1"), raw_speech_path, fps=save_fps, quality=5)
+            video = pipeline_output_to_frames(output, numpy_module=np, image_module=PIL.Image)
+            output_tensor = frames_to_output_tensor(video, numpy_module=np, torch_module=torch)
         del output
         with debug_profile.phase("segment_1.torch_gc"):
             torch_gc()
@@ -549,11 +543,17 @@ def generate(pipe,condition,te_cond,device,seed,stage_1,cond_image,resolution,
         # prepare audio embedding for the next clip
         segment_label = f"segment_{segment_idx + 1}"
         with debug_profile.phase(f"{segment_label}.audio_slice", audio_stride=audio_stride):
-            audio_start_idx = segment_audio_start(segment_idx, audio_stride)
-            audio_end_idx   = audio_start_idx + audio_stride * num_frames
-            center_indices = torch.arange(audio_start_idx, audio_end_idx, audio_stride).unsqueeze(1) + indices.unsqueeze(0)
-            center_indices = torch.clamp(center_indices, min=0, max=full_audio_emb.shape[0]-1)
-            audio_emb = full_audio_emb[center_indices][None,...].to(device)
+            center_indices = build_audio_center_indices(
+                full_audio_frames=full_audio_emb.shape[0],
+                segment_idx=segment_idx,
+                audio_stride=audio_stride,
+            )
+            audio_emb = slice_audio_embedding(
+                full_audio_emb,
+                center_indices,
+                device=device,
+                torch_module=torch,
+            )
 
         output_tuple = pipe.generate_avc(
             video=current_video,
@@ -586,23 +586,23 @@ def generate(pipe,condition,te_cond,device,seed,stage_1,cond_image,resolution,
         output, latent = output_tuple
 
         with debug_profile.phase(f"{segment_label}.output_to_cpu_frames"):
-            output = output[0]
-            new_video = [(output[i] * 255).astype(np.uint8) for i in range(output.shape[0])]
-            new_video = [PIL.Image.fromarray(img) for img in new_video]
+            new_video = pipeline_output_to_frames(output, numpy_module=np, image_module=PIL.Image)
             del output
-
-            all_generated_frames.extend(new_video[num_cond_frames:])
-
+            all_generated_frames, output_tensor = append_continuation_frames(
+                all_generated_frames,
+                new_video,
+                num_cond_frames=num_cond_frames,
+                numpy_module=np,
+                torch_module=torch,
+                expected_frames=expected_output_frames(segment_idx + 1),
+            )
             current_video = new_video
-
-            #if cp_rank == 0:
-            output_tensor = torch.from_numpy(np.array(all_generated_frames)/255.0).float()
-            validate_output_tensor_contract(output_tensor, expected_frames=expected_output_frames(segment_idx + 1))
-        # save_video_ffmpeg(output_tensor, os.path.join(output_dir, f"video_continue_{segment_idx+1}"), raw_speech_path, fps=save_fps, quality=5)
-        # del output_tensor
     with debug_profile.phase("final_output_contract"):
-        validate_output_tensor_contract(output_tensor, expected_frames=expected_output_frames(num_segments))
+        validate_final_output_tensor(output_tensor, num_segments=num_segments)
     # CRITICAL: generated segments include padded silent coverage; return only source-audio frames for lip-sync.
     with debug_profile.phase("trim_to_target_frames"):
-        output_tensor = trim_output_tensor_to_target_frames(output_tensor, condition.get("target_output_frames"))
+        output_tensor = trim_generated_output(
+            output_tensor,
+            target_output_frames=condition.get("target_output_frames"),
+        )
     return output_tensor
