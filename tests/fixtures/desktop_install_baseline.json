@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "published_archive": {
     "version": "0.2.0",
     "sha256_parts": [
@@ -56,11 +56,13 @@
       "frontend_commit_parts": ["7bd9f8b0", "d0b854cc", "b5a94762", "3468f36a", "392ea0ff"]
     },
     "core_head": {
-      "commit_parts": ["f3a36e74", "844893f3", "2f77f22d", "249d0886", "2805d8f4"]
+      "commit_parts": ["dd79c643", "a9540213", "6a75a28f", "6187d843", "bcf457ed"],
+      "version": "0.31.0",
+      "bundled_frontend": "1.48.7"
     },
     "frontend_head": {
-      "commit_parts": ["b40fad0e", "755ddee5", "b09db3b9", "3566f7e0", "a9f6967f"],
-      "version": "1.48.2"
+      "commit_parts": ["bdc0345d", "a4610f16", "b4102f7e", "4628905b", "09b165ac"],
+      "version": "1.50.3"
     },
     "desktop_head": {
       "commit_parts": ["e2d964b7", "456cea84", "23c7b9d3", "371c6123", "13c06baa"],
@@ -115,7 +117,58 @@
         "setDirtyCanvas",
         "apiURL",
         "queuePrompt"
+      ],
+      "1.48.7": [
+        "registerExtension",
+        "nodeCreated",
+        "loadedGraphNode",
+        "addDOMWidget",
+        "addWidget",
+        "setDirtyCanvas",
+        "apiURL",
+        "queuePrompt"
+      ],
+      "1.50.3": [
+        "registerExtension",
+        "nodeCreated",
+        "loadedGraphNode",
+        "addDOMWidget",
+        "addWidget",
+        "setDirtyCanvas",
+        "apiURL",
+        "queuePrompt"
       ]
+    }
+  },
+  "current_source_inventory": {
+    "schema_version": 1,
+    "policies": {
+      "tracked_changes": "fail",
+      "untracked_entries": "exclude_and_count",
+      "reference_execution": "forbidden",
+      "network": "forbidden"
+    },
+    "repositories": {
+      "core": {
+        "directory": "ComfyUI",
+        "commit_parts": ["dd79c643", "a9540213", "6a75a28f", "6187d843", "bcf457ed"],
+        "version": "0.31.0",
+        "bundled_frontend": "1.48.7"
+      },
+      "frontend": {
+        "directory": "ComfyUI_frontend",
+        "commit_parts": ["bdc0345d", "a4610f16", "b4102f7e", "4628905b", "09b165ac"],
+        "version": "1.50.3"
+      },
+      "desktop": {
+        "directory": "desktop",
+        "commit_parts": ["e2d964b7", "456cea84", "23c7b9d3", "371c6123", "13c06baa"],
+        "version": "0.9.4"
+      },
+      "manager": {
+        "directory": "ComfyUI-Manager",
+        "commit_parts": ["194bcedc", "fc4a72e7", "679d6e70", "fdb0d4fc", "3b301d9d"]
+      }
     }
   },
   "official_sources": {
