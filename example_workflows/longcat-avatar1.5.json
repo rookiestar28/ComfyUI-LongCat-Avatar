@@ -2,7 +2,7 @@
   "id": "24406e80-db5d-4681-95f1-673239e92a0d",
   "revision": 0,
   "last_node_id": 43,
-  "last_link_id": 62,
+  "last_link_id": 63,
   "nodes": [
     {
       "id": 1,
@@ -75,6 +75,11 @@
           "name": "image",
           "type": "IMAGE",
           "link": 6
+        },
+        {
+          "name": "mux_audio",
+          "type": "AUDIO",
+          "link": 63
         }
       ],
       "outputs": [
@@ -612,7 +617,8 @@
           "links": [
             59,
             61,
-            62
+            62,
+            63
           ]
         }
       ],
@@ -768,6 +774,14 @@
       43,
       0,
       "AUDIO"
+    ],
+    [
+      63,
+      42,
+      0,
+      2,
+      4,
+      "AUDIO"
     ]
   ],
   "groups": [
@@ -841,7 +855,7 @@
         -1686.3898990923017
       ]
     },
-    "frontendVersion": "1.45.15",
+    "frontendVersion": "1.50.3",
     "VHS_latentpreview": true,
     "VHS_latentpreviewrate": 16,
     "VHS_MetadataImage": false,

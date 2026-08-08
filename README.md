@@ -32,9 +32,16 @@ A macOS inference branch, `macOS-MLX`, is available for Apple Silicon MLX testin
 
 </details>
 
+## Validated Compatibility
+
+Historical install/workflow checks remain verified on ComfyUI Core 0.22.3 / Frontend 1.43.18 and Core 0.27.1 / Frontend 1.45.20. On 2026-08-09, the current contract was also validated on Core 0.31.0 with its bundled Frontend 1.48.7 and the tracked Frontend 1.50.3. That current-host scope covers startup, node-schema, workflow, and browser behavior; it is not a model-generation or performance claim.
+
+Windows dependency/startup cells passed on Python 3.12.13 and Python 3.13.9. CUDA validation was limited to startup, node registration, and a tiny allocation on the tested host; it did not load a LongCat checkpoint or measure generation. Optional FlashAttention, xFormers, and SageAttention installations remain host-specific and were not added to the default dependency set.
+
 ## Table of Contents
 
 - [Last Update](#last-update)
+- [Validated Compatibility](#validated-compatibility)
 - [Feature Status](#feature-status)
 - [Installation](#installation)
 - [Model Files](#model-files)
@@ -54,7 +61,7 @@ A macOS inference branch, `macOS-MLX`, is available for Apple Silicon MLX testin
 | Capability | Status |
 | --- | --- |
 | Avatar 1.5 single audio `ai2v` | Supported |
-| Avatar 1.5 single audio `at2v` | Supported by sampler mode; the current ComfyUI node still requires an image socket in the graph |
+| Avatar 1.5 single audio `at2v` | Supported without an image connection; `ai2v` still requires an image |
 | Avatar 1.5 multi audio | Supported with `ai2v` only |
 | 480p and 720p generation | Supported |
 | Distill inference | Required for Avatar 1.5; sampler defaults are 8 steps, text CFG 1.0, audio CFG 1.0 |
@@ -78,11 +85,13 @@ cd ComfyUI-LongCat-Avatar
 pip install -r requirements.txt
 ```
 
+The supported distribution is a Registry or Git custom-node directory under ComfyUI. Direct `pip install .` or standalone wheel installation is not supported by this repository layout; `pip install -r requirements.txt` installs dependencies into the Python environment that already launches ComfyUI, not the node itself as a wheel.
+
 Use the Python environment that launches ComfyUI. The runtime path is CUDA-oriented and expects a compatible NVIDIA GPU plus a working CUDA PyTorch build already installed for ComfyUI. The default `requirements.txt` installs dependencies for the exposed LongCat Avatar nodes, including vocal extraction support, but intentionally does not install `torch`, `torchvision`, `torchaudio`, FlashAttention, xFormers, SageAttention, Streamlit, OpenAI SDK, or upstream demo/server-only packages, because replacing those packages can break an existing ComfyUI setup.
 
 System prerequisites:
 
-- Python 3.10 or newer. ComfyUI Desktop's managed Python 3.12 is supported.
+- Python >=3.10,<3.14. Windows dependency/startup validation passed on Python 3.12.13 and Python 3.13.9. Python 3.14 is currently excluded because the default vocal-separation dependency chain does not provide the required compatible Windows binary dependency.
 - FFmpeg executable: required by `LongCat Avatar Vocal Extract` through `audio-separator`, and by video/audio mux helpers. This must be an `ffmpeg` command visible on the PATH used to launch ComfyUI; Python packages such as `imageio-ffmpeg` do not satisfy every subprocess lookup.
 
 Install examples:
@@ -356,6 +365,7 @@ If `p_box` is empty, the node still builds audio conditioning, but it does not p
 - `LongCat Avatar Text Encode` `offload_device`: chooses where the native official UMT5 text encoder is loaded for prompt encoding. `cpu` is the default to avoid loading the large text encoder into VRAM; `cuda` can be faster but needs substantially more VRAM. This is ignored when `clip` is connected for fallback.
 - `mux_audio`: preferred optional native ComfyUI `AUDIO` connection for muxing. The sampler validates it before generation, writes a scoped temporary WAV only after frames are ready, removes that file after mux success or failure, and saves the final `.mp4` only under the ComfyUI output directory.
 - `mux_audio_path`: deprecated compatibility input for existing workflows. During the migration window it accepts only readable supported media inside the current ComfyUI input, output, or temp directory. Leave both mux inputs empty to return image frames with an empty `video_path`; connecting native audio and setting the legacy path at the same time is an error.
+- The example workflow connects cropped native audio to both the sampler mux input and the Core CreateVideo path so each route is visible. Disconnect one route before queueing if you want only one saved video.
 - `debug_mode`: when enabled on `LongCat Avatar Sampler`, prints detailed phase timing, CUDA synchronization, and memory counters around cache cleanup, runtime-plan setup, generation, cleanup, and video muxing.
 
 Alternate scheduler controls are not exposed. Reference-wrapper scheduler names such as `longcat_distill_euler` are not adopted unless official Avatar 1.5 parity is proven with source comparison and tests.

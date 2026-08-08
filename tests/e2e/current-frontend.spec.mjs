@@ -122,16 +122,34 @@ test.describe("current ComfyUI frontend browser contract", () => {
     const state = await page.evaluate(() => {
       const nodes = window.app.graph._nodes;
       const presentTypes = nodes.map((node) => node.comfyClass ?? node.type);
+      const serialized = window.app.graph.serialize();
+      const sampler = serialized.nodes.find(
+        (node) => node.type === "LongCat_Video_SM_Sampler",
+      );
+      const crop = serialized.nodes.find(
+        (node) => node.type === "LongCat_Video_SM_AudioCrop",
+      );
+      const muxInput = sampler.inputs.find((input) => input.name === "mux_audio");
+      const muxLink = serialized.links.find((link) => link[0] === muxInput.link);
       return {
         canvasVisible: Boolean(window.app.canvas?.canvas?.offsetParent),
         presentTypes,
         nodeCount: nodes.length,
+        nativeMux: {
+          cropHasLink: crop.outputs[0].links.includes(muxInput.link),
+          inputLink: muxInput.link,
+          link: muxLink,
+        },
       };
     });
 
     expect(state.canvasVisible).toBe(true);
     expect(state.presentTypes).toEqual(expect.arrayContaining(workflowLongCatTypes));
     expect(state.nodeCount).toBe(workflow.nodes.length);
+    expect(workflow.extra.frontendVersion).toBe("1.50.3");
+    expect(state.nativeMux.cropHasLink).toBe(true);
+    expect(state.nativeMux.inputLink).toBe(63);
+    expect(state.nativeMux.link).toEqual([63, 42, 0, 2, 4, "AUDIO"]);
     expect(runtimeErrors.filter((message) => /LongCat/iu.test(message))).toEqual([]);
 
     const screenshotPath = testInfo.outputPath(`${testInfo.project.name}-workflow.png`);
@@ -139,6 +157,38 @@ test.describe("current ComfyUI frontend browser contract", () => {
     await testInfo.attach(`${testInfo.project.name} workflow`, {
       contentType: "image/png",
       path: screenshotPath,
+    });
+
+    await page.evaluate(() => {
+      const crop = window.app.graph._nodes.find(
+        (node) => node.comfyClass === "LongCat_Video_SM_AudioCrop",
+      );
+      const sampler = window.app.graph._nodes.find(
+        (node) => node.comfyClass === "LongCat_Video_SM_Sampler",
+      );
+      const left = Math.min(crop.boundingRect[0], sampler.boundingRect[0]);
+      const top = Math.min(crop.boundingRect[1], sampler.boundingRect[1]);
+      const right = Math.max(
+        crop.boundingRect[0] + crop.boundingRect[2],
+        sampler.boundingRect[0] + sampler.boundingRect[2],
+      );
+      const bottom = Math.max(
+        crop.boundingRect[1] + crop.boundingRect[3],
+        sampler.boundingRect[1] + sampler.boundingRect[3],
+      );
+      window.app.canvas.animateToBounds(
+        [left, top, right - left, bottom - top],
+        { duration: 1, zoom: 0.7 },
+      );
+    });
+    await page.waitForTimeout(100);
+    const muxScreenshotPath = testInfo.outputPath(
+      `${testInfo.project.name}-native-mux-link.png`,
+    );
+    await page.screenshot({ animations: "disabled", path: muxScreenshotPath });
+    await testInfo.attach(`${testInfo.project.name} native mux link`, {
+      contentType: "image/png",
+      path: muxScreenshotPath,
     });
   });
 

@@ -5,6 +5,13 @@
 reference/
 REFERENCE/
 tests/
+scripts/
+.comfyignore
+.gitignore
+.pre-commit-config.yaml
+package.json
+package-lock.json
+playwright.config.mjs
 
 # Local environments and caches.
 .venv/

@@ -79,6 +79,46 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(sampler_node["outputs"][1]["name"], "video_path")
         self.assertEqual(sampler_node["outputs"][1]["type"], "STRING")
 
+    def test_sampler_uses_audio_crop_native_mux_link(self):
+        workflow = load_workflow()
+        workflow_nodes = nodes_by_type(workflow)
+        sampler = workflow_nodes["LongCat_Video_SM_Sampler"]
+        crop = workflow_nodes["LongCat_Video_SM_AudioCrop"]
+        mux_input = input_by_name(sampler, "mux_audio")
+        matching_links = [
+            link
+            for link in workflow["links"]
+            if link[0] == mux_input["link"]
+        ]
+
+        self.assertEqual(len(matching_links), 1)
+        self.assertEqual(
+            matching_links[0],
+            [mux_input["link"], crop["id"], 0, sampler["id"], 4, "AUDIO"],
+        )
+        self.assertIn(mux_input["link"], crop["outputs"][0]["links"])
+        self.assertEqual(workflow["last_link_id"], max(link[0] for link in workflow["links"]))
+
+    def test_current_workflow_identity_and_custom_node_subset_remain_stable(self):
+        workflow = load_workflow()
+
+        self.assertEqual(workflow["id"], "24406e80-db5d-4681-95f1-673239e92a0d")
+        self.assertEqual(workflow["revision"], 0)
+        self.assertEqual(workflow["version"], 0.4)
+        self.assertEqual(
+            {node["type"] for node in workflow["nodes"] if node["type"].startswith("LongCat_")},
+            {
+                "LongCat_Video_SM_Audio",
+                "LongCat_Video_SM_AudioCrop",
+                "LongCat_Video_SM_Encode",
+                "LongCat_Video_SM_Model",
+                "LongCat_Video_SM_Sampler",
+                "LongCat_Video_SM_Vocal",
+                "LongCat_Video_SM_VocalModel",
+                "LongCat_Video_SM_WhisperModel",
+            },
+        )
+
     def test_node_source_marks_gguf_as_unsupported(self):
         source = NODE_SOURCE_PATH.read_text(encoding="utf-8")
 
