@@ -10,6 +10,7 @@ from LongCat_Video.video_output import (
     normalize_mux_audio_path,
     sanitize_video_prefix,
     save_muxed_video,
+    validate_mux_audio_path,
     validate_output_directory,
 )
 
@@ -42,6 +43,42 @@ class VideoOutputTests(unittest.TestCase):
                     output_dir=output_dir,
                     audio_path=os.path.join(output_dir, "missing.wav"),
                 )
+
+    def test_legacy_audio_must_resolve_inside_an_allowed_host_root(self):
+        with tempfile.TemporaryDirectory() as host_root, tempfile.TemporaryDirectory() as outside_root:
+            outside_audio = Path(outside_root) / "speech.wav"
+            outside_audio.write_bytes(b"synthetic")
+
+            with self.assertRaisesRegex(ValueError, "host input, output, or temp"):
+                validate_mux_audio_path(outside_audio, allowed_roots=[host_root])
+
+    def test_legacy_audio_rejects_unsupported_media_extension(self):
+        with tempfile.TemporaryDirectory() as host_root:
+            unsupported = Path(host_root) / "speech.txt"
+            unsupported.write_bytes(b"synthetic")
+
+            with self.assertRaisesRegex(ValueError, "supported audio"):
+                validate_mux_audio_path(unsupported, allowed_roots=[host_root])
+
+    def test_legacy_audio_rejects_directory_and_embedded_nul(self):
+        with tempfile.TemporaryDirectory() as host_root:
+            with self.assertRaisesRegex(FileNotFoundError, "local audio file"):
+                validate_mux_audio_path(host_root, allowed_roots=[host_root])
+            with self.assertRaisesRegex(FileNotFoundError, "local audio file"):
+                validate_mux_audio_path("invalid\0speech.wav", allowed_roots=[host_root])
+
+    def test_legacy_audio_rejects_symlink_escape_when_supported(self):
+        with tempfile.TemporaryDirectory() as host_root, tempfile.TemporaryDirectory() as outside_root:
+            outside_audio = Path(outside_root) / "speech.wav"
+            outside_audio.write_bytes(b"synthetic")
+            linked_audio = Path(host_root) / "linked.wav"
+            try:
+                linked_audio.symlink_to(outside_audio)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlink unavailable: {exc}")
+
+            with self.assertRaisesRegex(ValueError, "host input, output, or temp"):
+                validate_mux_audio_path(linked_audio, allowed_roots=[host_root])
 
     def test_rejects_reference_output_directory(self):
         with tempfile.TemporaryDirectory() as root:
@@ -113,6 +150,19 @@ class VideoOutputTests(unittest.TestCase):
         self.assertEqual(args[2], audio_path)
         self.assertEqual(kwargs["fps"], DEFAULT_VIDEO_FPS)
         self.assertEqual(kwargs["quality"], DEFAULT_VIDEO_QUALITY)
+
+    def test_embedded_mux_keeps_frame_duration_crop_and_shortest_contract(self):
+        source = (
+            Path(__file__).resolve().parents[1]
+            / "LongCat_Video"
+            / "longcat_video"
+            / "audio_process"
+            / "torch_utils.py"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("duration = T / fps", source)
+        self.assertIn("crop_audio_duration = get_audio_duration(save_path_crop_audio)", source)
+        self.assertGreaterEqual(source.count('"-shortest"'), 2)
 
 
 if __name__ == "__main__":

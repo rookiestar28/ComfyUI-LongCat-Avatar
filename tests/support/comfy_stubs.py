@@ -212,6 +212,7 @@ def _install_folder_paths_stub(patcher: _ModulePatcher, models_dir: str) -> None
         get_full_path=get_full_path,
         get_full_path_or_raise=get_full_path,
         get_output_directory=lambda: str(Path(models_dir) / "output"),
+        get_input_directory=lambda: str(Path(models_dir) / "input"),
         get_temp_directory=lambda: str(Path(models_dir) / "temp"),
     )
     patcher.set("folder_paths", folder_paths)

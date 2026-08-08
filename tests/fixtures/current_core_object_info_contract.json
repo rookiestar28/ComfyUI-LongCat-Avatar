@@ -128,7 +128,8 @@
           "block_num",
           "mux_audio_path",
           "offload_device",
-          "debug_mode"
+          "debug_mode",
+          "mux_audio"
         ]
       },
       "input_type": {
@@ -148,7 +149,8 @@
           "INT",
           "STRING",
           "COMBO",
-          "BOOLEAN"
+          "BOOLEAN",
+          "AUDIO"
         ]
       },
       "output": ["IMAGE", "STRING"],

@@ -28,6 +28,7 @@ from .LongCat_Video.performance_contract import (
     cleanup_runtime_plan,
 )
 from .LongCat_Video.memory_lifecycle import attach_self_managed_lifecycle, open_runtime_lease
+from .LongCat_Video.mux_audio_contract import materialized_mux_audio, select_mux_audio_source
 from .LongCat_Video.sampler_contract import build_audio_window_payload, build_sampler_execution_request
 from .LongCat_Video.text_conditioning import (
     DEFAULT_OFFICIAL_TEXT_ENCODER_ROOT,
@@ -38,7 +39,7 @@ from .LongCat_Video.text_conditioning import (
     resolve_or_download_official_text_encoder_layout,
     validate_text_conditioning_payload,
 )
-from .LongCat_Video.video_output import save_muxed_video, validate_mux_audio_path
+from .LongCat_Video.video_output import normalize_mux_audio_path, save_muxed_video
 from .LongCat_Video.attention_contract import ATTENTION_MODES
 from .LongCat_Video.checkpoint_contract import (
     OFFICIAL_INT8_SHARDED,
@@ -231,9 +232,20 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
                 io.Int.Input("ref_img_index", default=10, min=0, max=1024, step=1),
                 io.Int.Input("mask_frame_range", default=3, min=0, max=1024, step=1),
                 io.Int.Input("block_num", default=1, min=0, max=64,step=1),
-                io.String.Input("mux_audio_path", default="", multiline=False),
+                io.String.Input(
+                    "mux_audio_path",
+                    display_name="mux audio path (legacy)",
+                    default="",
+                    multiline=False,
+                    tooltip="Deprecated migration input; use mux_audio. Paths are limited to ComfyUI input, output, or temp.",
+                ),
                 io.Combo.Input("offload_device", options=list(VAE_OFFLOAD_DEVICES), default="cpu"),
                 io.Boolean.Input("debug_mode", default=False),
+                io.Audio.Input(
+                    "mux_audio",
+                    optional=True,
+                    tooltip="Optional native ComfyUI AUDIO to mux into the generated video.",
+                ),
             ],
             outputs=[
                 io.Image.Output(display_name="image"),
@@ -242,11 +254,13 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
         )
 
     @classmethod
-    def validate_inputs(cls, stage_1, input_types):
+    def validate_inputs(cls, stage_1, input_types, mux_audio_path=""):
         if stage_1 not in ("ai2v", "at2v"):
             return "LongCat Avatar stage_1 must be either 'ai2v' or 'at2v'."
         if stage_1 == "ai2v" and "image" not in input_types:
             return "LongCat Avatar stage_1='ai2v' requires a connected image input."
+        if normalize_mux_audio_path(mux_audio_path) and "mux_audio" in input_types:
+            return "Connect either native mux_audio or legacy mux_audio_path, not both."
         return True
 
     @classmethod
@@ -268,6 +282,7 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
         mux_audio_path="",
         offload_device="cpu",
         debug_mode=False,
+        mux_audio=None,
     ) -> io.NodeOutput:
         runtime_device = get_runtime_device()
         debug_profile = LongCatDebugProfiler(bool(debug_mode), label="sampler", device=runtime_device)
@@ -287,8 +302,15 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
                 mux_audio_path=mux_audio_path,
                 offload_device=offload_device,
             )
-            if request.mux_audio_path:
-                validate_mux_audio_path(request.mux_audio_path)
+            mux_source = select_mux_audio_source(
+                mux_audio,
+                request.mux_audio_path,
+                allowed_roots=(
+                    folder_paths.get_input_directory(),
+                    folder_paths.get_output_directory(),
+                    folder_paths.get_temp_directory(),
+                ),
+            )
             validate_text_conditioning_payload(te_cond, require_negative=True)
             validate_audio_conditioning_payload(au_cond)
         with debug_profile.phase("build_runtime_plan"):
@@ -327,15 +349,25 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
                     image=generate(model,au_cond,te_cond,runtime_device,request.seed,request.stage_1,cond_image,request.resolution,
                         request.text_guidance_scale,request.audio_guidance_scale,request.steps,request.ref_img_index,request.mask_frame_range,
                         model.use_distill,debug_profile=debug_profile.child("single"))
-        with debug_profile.phase("save_muxed_video", enabled=bool(request.mux_audio_path), mode=request.mode):
-            video_path = save_muxed_video(
-                image,
-                enabled=bool(request.mux_audio_path),
-                output_dir=folder_paths.get_output_directory(),
-                audio_path=request.mux_audio_path,
-                prefix=None,
-                mode=request.mode,
-            )
+        with debug_profile.phase("save_muxed_video", enabled=mux_source.enabled, mode=request.mode):
+            with materialized_mux_audio(
+                mux_source,
+                temp_dir=folder_paths.get_temp_directory(),
+            ) as mux_audio_file:
+                try:
+                    video_path = save_muxed_video(
+                        image,
+                        enabled=mux_source.enabled,
+                        output_dir=folder_paths.get_output_directory(),
+                        audio_path=mux_audio_file,
+                        prefix=None,
+                        mode=request.mode,
+                    )
+                except Exception:
+                    # CRITICAL: native temp paths must not escape through codec/subprocess exceptions.
+                    if mux_source.kind == "native":
+                        raise RuntimeError("Native mux audio video mux failed.") from None
+                    raise
         return io.NodeOutput(image, video_path)
 
 class LongCat_Video_SM_Encode(io.ComfyNode):

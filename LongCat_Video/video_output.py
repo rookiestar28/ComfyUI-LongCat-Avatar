@@ -12,6 +12,7 @@ DEFAULT_VIDEO_FPS = 25
 DEFAULT_VIDEO_QUALITY = 5
 DEFAULT_VIDEO_PREFIX = "longcat_avatar"
 DISABLED_MUX_AUDIO_SENTINELS = {"", "0", "none", "null"}
+SUPPORTED_MUX_AUDIO_EXTENSIONS = {".aac", ".flac", ".m4a", ".mp3", ".mp4", ".ogg", ".opus", ".wav"}
 
 
 @dataclass(frozen=True)
@@ -54,13 +55,35 @@ def normalize_mux_audio_path(audio_path: str | os.PathLike[str] | None) -> str:
     return normalized
 
 
-def validate_mux_audio_path(audio_path: str | os.PathLike[str] | None) -> str:
+def validate_mux_audio_path(
+    audio_path: str | os.PathLike[str] | None,
+    *,
+    allowed_roots: list[str | os.PathLike[str]] | tuple[str | os.PathLike[str], ...] | None = None,
+    opener: Callable[..., Any] = open,
+) -> str:
     audio_path = normalize_mux_audio_path(audio_path)
     if not audio_path:
         raise ValueError("mux_audio_path is required when video output is enabled.")
-    if not os.path.isfile(audio_path):
+    if audio_path.startswith(("\\\\", "//")):
+        raise ValueError("UNC mux audio paths are not allowed.")
+    try:
+        resolved_path = Path(audio_path).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError, ValueError) as exc:
         raise FileNotFoundError("mux_audio_path does not point to a local audio file.")
-    return audio_path
+    if not resolved_path.is_file():
+        raise FileNotFoundError("mux_audio_path does not point to a local audio file.")
+    if resolved_path.suffix.lower() not in SUPPORTED_MUX_AUDIO_EXTENSIONS:
+        raise ValueError("mux_audio_path must use a supported audio media extension.")
+    if allowed_roots is not None:
+        resolved_roots = [Path(root).expanduser().resolve() for root in allowed_roots if root]
+        if not any(_is_relative_to(resolved_path, root) for root in resolved_roots):
+            raise ValueError("mux_audio_path must stay inside a ComfyUI host input, output, or temp directory.")
+    try:
+        with opener(resolved_path, "rb") as handle:
+            handle.read(1)
+    except (OSError, PermissionError) as exc:
+        raise PermissionError("mux_audio_path is not readable.") from exc
+    return str(resolved_path)
 
 
 def build_video_output_plan(

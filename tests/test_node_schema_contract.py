@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import contextmanager
 import os
 import tempfile
 import unittest
@@ -26,6 +27,16 @@ class FakeTextTensor:
         return self
 
     def to(self, *args):
+        return self
+
+
+class FakeNativeAudioWaveform:
+    shape = (1, 1, 16)
+
+    def isfinite(self):
+        return SimpleNamespace(all=lambda: SimpleNamespace(item=lambda: True))
+
+    def detach(self):
         return self
 
 
@@ -287,6 +298,10 @@ class NodeSchemaContractTests(unittest.TestCase):
         self.assertEqual(port_by_name(schema, "block_num").min, 0)
         self.assertEqual(port_by_name(schema, "block_num").max, 64)
         self.assertEqual(port_by_name(schema, "mux_audio_path").default, "")
+        self.assertIn("legacy", port_by_name(schema, "mux_audio_path").display_name.lower())
+        self.assertEqual(port_by_name(schema, "mux_audio").port_type, "AUDIO")
+        self.assertTrue(port_by_name(schema, "mux_audio").optional)
+        self.assertEqual(schema.inputs[-1].name, "mux_audio")
         self.assertEqual(port_by_name(schema, "offload_device").options, ["cpu", "cuda"])
         self.assertEqual(port_by_name(schema, "offload_device").default, "cpu")
         self.assertEqual(port_by_name(schema, "debug_mode").default, False)
@@ -302,6 +317,21 @@ class NodeSchemaContractTests(unittest.TestCase):
             self.assertTrue(validate(stage_1="ai2v", input_types={"image": "IMAGE"}))
             self.assertIn("requires a connected image", validate(stage_1="ai2v", input_types={}))
             self.assertIn("either 'ai2v' or 'at2v'", validate(stage_1="retired", input_types={}))
+            self.assertIn(
+                "either native mux_audio or legacy mux_audio_path",
+                validate(
+                    stage_1="at2v",
+                    input_types={"mux_audio": "AUDIO"},
+                    mux_audio_path="input/speech.wav",
+                ),
+            )
+            self.assertTrue(
+                validate(
+                    stage_1="at2v",
+                    input_types={"mux_audio": "AUDIO"},
+                    mux_audio_path="0",
+                )
+            )
 
     def test_sampler_at2v_skips_image_conversion_and_image_modes_fail_before_runtime(self):
         with loaded_longcat_node_module() as node_module:
@@ -465,26 +495,27 @@ class NodeSchemaContractTests(unittest.TestCase):
                 "0",
                 "cpu",
             )
-            with tempfile.TemporaryDirectory() as temp_dir:
-                audio_path = os.path.join(temp_dir, "speech.wav")
-                Path(audio_path).write_bytes(b"fake")
-                enabled = node_module.LongCat_Video_SM_Sampler.execute(
-                    model,
-                    "te",
-                    "au",
-                    "image",
-                    "ai2v",
-                    "480p",
-                    1,
-                    8,
-                    1.0,
-                    1.0,
-                    10,
-                    3,
-                    1,
-                    audio_path,
-                    "cuda",
-                )
+            output_dir = Path(node_module.folder_paths.get_output_directory())
+            output_dir.mkdir(parents=True, exist_ok=True)
+            audio_path = output_dir / "speech.wav"
+            audio_path.write_bytes(b"fake")
+            enabled = node_module.LongCat_Video_SM_Sampler.execute(
+                model,
+                "te",
+                "au",
+                "image",
+                "ai2v",
+                "480p",
+                1,
+                8,
+                1.0,
+                1.0,
+                10,
+                3,
+                1,
+                str(audio_path),
+                "cuda",
+            )
 
         self.assertEqual(disabled, ("frames", ""))
         self.assertEqual(disabled_zero, ("frames", ""))
@@ -539,6 +570,153 @@ class NodeSchemaContractTests(unittest.TestCase):
                 )
 
         self.assertEqual(calls, [])
+
+    def test_sampler_native_mux_selection_materializes_after_generation_and_scopes_cleanup(self):
+        with loaded_longcat_node_module() as node_module:
+            calls = []
+            model = type("Model", (), {"use_distill": True})()
+            plan = SimpleNamespace(
+                block_num=1,
+                streaming_prefetch_count=0,
+                move_dit_to_device=False,
+                offload_dit_after_generate=False,
+                vae_offload_device="cpu",
+            )
+            native_audio = {"waveform": FakeNativeAudioWaveform(), "sample_rate": 16000}
+
+            node_module.validate_text_conditioning_payload = lambda *args, **kwargs: None
+            node_module.validate_audio_conditioning_payload = lambda *args, **kwargs: None
+            node_module.build_runtime_plan = lambda *args, **kwargs: calls.append("runtime_plan") or plan
+            node_module.generate = lambda *args, **kwargs: calls.append("generate") or "frames"
+
+            class FakeLease:
+                def __enter__(self):
+                    calls.append("lease")
+                    return self
+
+                def __exit__(self, exc_type, exc, traceback):
+                    calls.append("lease_cleanup")
+                    return False
+
+            node_module.open_runtime_lease = lambda *args, **kwargs: FakeLease()
+
+            @contextmanager
+            def fake_materialized(source, *, temp_dir):
+                calls.append(("materialize", source.kind, temp_dir))
+                try:
+                    yield "bounded-native.wav"
+                finally:
+                    calls.append("audio_cleanup")
+
+            node_module.materialized_mux_audio = fake_materialized
+
+            def fake_save(*args, **kwargs):
+                calls.append(("save", kwargs))
+                return "video.mp4"
+
+            node_module.save_muxed_video = fake_save
+
+            output = node_module.LongCat_Video_SM_Sampler.execute(
+                model,
+                "te",
+                {"left_full_audio_emb": None},
+                stage_1="at2v",
+                mux_audio=native_audio,
+            )
+
+            self.assertEqual(output, ("frames", "video.mp4"))
+            self.assertEqual(calls[:4], ["runtime_plan", "lease", "generate", "lease_cleanup"])
+            self.assertEqual(calls[4][0:2], ("materialize", "native"))
+            self.assertEqual(calls[5][0], "save")
+            self.assertTrue(calls[5][1]["enabled"])
+            self.assertEqual(calls[5][1]["audio_path"], "bounded-native.wav")
+            self.assertEqual(calls[6], "audio_cleanup")
+
+    def test_sampler_rejects_ambiguous_or_malformed_native_mux_before_runtime(self):
+        with loaded_longcat_node_module() as node_module:
+            calls = []
+            model = type("Model", (), {"use_distill": True})()
+            node_module.validate_text_conditioning_payload = lambda *args, **kwargs: None
+            node_module.validate_audio_conditioning_payload = lambda *args, **kwargs: None
+            node_module.build_runtime_plan = lambda *args, **kwargs: calls.append("runtime_plan")
+
+            output_dir = Path(node_module.folder_paths.get_output_directory())
+            output_dir.mkdir(parents=True, exist_ok=True)
+            legacy = output_dir / "legacy.wav"
+            legacy.write_bytes(b"synthetic")
+            native_audio = {"waveform": FakeNativeAudioWaveform(), "sample_rate": 16000}
+
+            with self.assertRaisesRegex(ValueError, "either native mux_audio or legacy mux_audio_path"):
+                node_module.LongCat_Video_SM_Sampler.execute(
+                    model,
+                    "te",
+                    {"left_full_audio_emb": None},
+                    stage_1="at2v",
+                    mux_audio_path=str(legacy),
+                    mux_audio=native_audio,
+                )
+            self.assertEqual(calls, [])
+
+            with self.assertRaisesRegex(TypeError, "native AUDIO mapping"):
+                node_module.LongCat_Video_SM_Sampler.execute(
+                    model,
+                    "te",
+                    {"left_full_audio_emb": None},
+                    stage_1="at2v",
+                    mux_audio="not-native-audio",
+                )
+            self.assertEqual(calls, [])
+
+    def test_sampler_scrubs_native_temp_path_when_mux_fails_and_still_cleans_up(self):
+        with loaded_longcat_node_module() as node_module:
+            calls = []
+            model = type("Model", (), {"use_distill": True})()
+            plan = SimpleNamespace(
+                block_num=1,
+                streaming_prefetch_count=0,
+                move_dit_to_device=False,
+                offload_dit_after_generate=False,
+                vae_offload_device="cpu",
+            )
+            native_audio = {"waveform": FakeNativeAudioWaveform(), "sample_rate": 16000}
+            private_path = "private-native-temp.wav"
+
+            node_module.validate_text_conditioning_payload = lambda *args, **kwargs: None
+            node_module.validate_audio_conditioning_payload = lambda *args, **kwargs: None
+            node_module.build_runtime_plan = lambda *args, **kwargs: plan
+            node_module.generate = lambda *args, **kwargs: "frames"
+
+            class FakeLease:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, exc_type, exc, traceback):
+                    return False
+
+            node_module.open_runtime_lease = lambda *args, **kwargs: FakeLease()
+
+            @contextmanager
+            def fake_materialized(*args, **kwargs):
+                try:
+                    yield private_path
+                finally:
+                    calls.append("audio_cleanup")
+
+            node_module.materialized_mux_audio = fake_materialized
+            node_module.save_muxed_video = lambda *args, **kwargs: (_ for _ in ()).throw(
+                OSError(f"codec failed for {private_path}")
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "Native mux audio video mux failed") as error:
+                node_module.LongCat_Video_SM_Sampler.execute(
+                    model,
+                    "te",
+                    {"left_full_audio_emb": None},
+                    stage_1="at2v",
+                    mux_audio=native_audio,
+                )
+            self.assertNotIn(private_path, str(error.exception))
+            self.assertEqual(calls, ["audio_cleanup"])
 
     def test_audio_schema_keeps_bbox_as_optional_text_control(self):
         with loaded_longcat_node_module() as node_module:

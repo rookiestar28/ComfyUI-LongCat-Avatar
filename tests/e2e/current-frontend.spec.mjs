@@ -862,6 +862,119 @@ test.describe("current ComfyUI frontend browser contract", () => {
     );
   });
 
+  test("native AUDIO mux links and round-trips while ambiguous sources fail queue validation", async ({
+    page,
+  }) => {
+    await loadPublicWorkflow(page);
+    let queuedBody;
+    await page.route("**/prompt", async (route) => {
+      queuedBody = route.request().postDataJSON();
+      await route.fulfill({
+        body: JSON.stringify({ node_errors: {}, number: 1, prompt_id: "native-audio-mux" }),
+        contentType: "application/json",
+        status: 200,
+      });
+    });
+
+    const connected = await page.evaluate(async () => {
+      const sampler = window.app.graph._nodes.find(
+        (candidate) => candidate.comfyClass === "LongCat_Video_SM_Sampler",
+      );
+      const source = window.app.graph._nodes.find(
+        (candidate) => candidate.comfyClass === "LoadAudio",
+      );
+      const muxIndex = sampler.inputs.findIndex((input) => input.name === "mux_audio");
+      const imageIndex = sampler.inputs.findIndex((input) => input.name === "image");
+      const stage = sampler.widgets.find((widget) => widget.name === "stage_1");
+      const legacy = sampler.widgets.find((widget) => widget.name === "mux_audio_path");
+      stage.value = "at2v";
+      stage.callback?.("at2v", window.app.canvas, sampler, stage);
+      sampler.disconnectInput(imageIndex);
+      source.connect(0, sampler, muxIndex);
+      const prompt = await window.app.graphToPrompt();
+      const serialized = window.app.graph.serialize();
+      const serializedSampler = serialized.nodes.find(
+        (candidate) => String(candidate.id) === String(sampler.id),
+      );
+      await window.app.queuePrompt(0);
+      return {
+        legacyName: legacy.name,
+        muxIndex,
+        muxLink: sampler.inputs[muxIndex].link,
+        promptInputs: prompt.output[String(sampler.id)].inputs,
+        samplerId: String(sampler.id),
+        serialized,
+        serializedInput: serializedSampler.inputs.find(({ name }) => name === "mux_audio"),
+        sourceId: String(source.id),
+      };
+    });
+
+    await expect.poll(() => queuedBody).toBeTruthy();
+    expect(connected.muxIndex).toBeGreaterThanOrEqual(0);
+    expect(connected.muxLink).not.toBeNull();
+    expect(connected.legacyName).toBe("mux_audio_path");
+    expect(connected.serializedInput.link).not.toBeNull();
+    expect(connected.promptInputs.mux_audio.map(String)).toEqual([connected.sourceId, "0"]);
+    expect(queuedBody.prompt[connected.samplerId].inputs.mux_audio.map(String)).toEqual([
+      connected.sourceId,
+      "0",
+    ]);
+    expect(connected.promptInputs.mux_audio_path).toBe("");
+
+    const reloaded = await page.evaluate(async ({ serialized, samplerId }) => {
+      await window.app.loadGraphData(serialized, true, true, null, {
+        deferWarnings: true,
+        silentAssetErrors: true,
+        skipAssetScans: true,
+      });
+      const sampler = window.app.graph._nodes.find(
+        (candidate) => String(candidate.id) === samplerId,
+      );
+      const muxInput = sampler.inputs.find((input) => input.name === "mux_audio");
+      const prompt = await window.app.graphToPrompt();
+      return {
+        link: muxInput.link,
+        promptMux: prompt.output[samplerId].inputs.mux_audio,
+        legacyValue: sampler.widgets.find((widget) => widget.name === "mux_audio_path").value,
+      };
+    }, connected);
+    expect(reloaded.link).not.toBeNull();
+    expect(reloaded.promptMux.map(String)).toEqual([connected.sourceId, "0"]);
+    expect(reloaded.legacyValue).toBe("");
+
+    await page.unroute("**/prompt");
+    const response = await page.request.post("/prompt", {
+      data: {
+        client_id: "native-audio-validation-only",
+        prompt: {
+          "209": {
+            class_type: "LongCat_Video_SM_Sampler",
+            inputs: {
+              stage_1: "at2v",
+              mux_audio_path: "input/synthetic.wav",
+              mux_audio: ["210", 0],
+            },
+          },
+          "210": {
+            class_type: "EmptyAudio",
+            inputs: { duration: 1, sample_rate: 16000, channels: 1 },
+          },
+          "211": {
+            class_type: "PreviewImage",
+            inputs: { images: ["209", 0] },
+          },
+        },
+      },
+    });
+    expect(response.status()).toBe(400);
+    const body = await response.json();
+    const samplerErrors = body.node_errors?.["209"]?.errors ?? [];
+    expect(
+      samplerErrors.map(({ details }) => details).join("\n"),
+      JSON.stringify(body),
+    ).toContain("either native mux_audio or legacy mux_audio_path");
+  });
+
   test("Crop Preview submits only its explicit Core preview sink", async ({ page }) => {
     await loadPublicWorkflow(page);
     let requestBody;
