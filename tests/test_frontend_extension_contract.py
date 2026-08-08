@@ -87,13 +87,21 @@ class FrontendExtensionContractTests(unittest.TestCase):
 
         self.assertIn('const AUDIO_CROP_NODE_CLASS = "LongCat_Video_SM_AudioCrop";', source)
         self.assertIn('node.comfyClass !== AUDIO_CROP_NODE_CLASS', source)
-        self.assertIn("node.addDOMWidget", source)
+        self.assertIn('AUDIO_WIDGET_TYPE = "audioUI"', source)
+        self.assertIn('AUDIO_WIDGET_FACTORY = "AUDIO_UI"', source)
+        self.assertIn("beforeRegisterNodeDef(nodeType, nodeData)", source)
+        self.assertIn(
+            "nodeData.input.required[AUDIO_WIDGET_NAME] = [AUDIO_WIDGET_FACTORY, {}]",
+            source,
+        )
         self.assertIn("widget.serialize = false", source)
-        self.assertIn('document.createElement("audio")', source)
-        self.assertIn("audio.controls = true", source)
+        self.assertIn("widget.options.serialize = false", source)
+        self.assertIn("audio instanceof HTMLAudioElement", source)
         self.assertIn("node.onExecuted", source)
         self.assertIn("output?.audio?.[0]", source)
         self.assertIn("api.apiURL(`/view?${params.toString()}`)", source)
+        self.assertIn("widget.value = url", source)
+        self.assertIn("widget.callback?.(url)", source)
         self.assertNotIn("LongCat_Video_SM_Sampler", source)
         self.assertNotIn("LongCat_Video_SM_Model", source)
 
@@ -103,15 +111,20 @@ class FrontendExtensionContractTests(unittest.TestCase):
         self.assertIn('const EXECUTE_WIDGET_NAME = "longcat_audio_crop_execute";', source)
         self.assertIn('node.addWidget("button", "Crop Preview"', source)
         self.assertIn("widget.serialize = false", source)
-        self.assertIn("app.queuePrompt(0, 1, [String(node.id)])", source)
-        self.assertIn("partial execution targets only this output node", source)
-        self.assertIn("downstream sampler/video nodes are not queued", source)
+        self.assertIn("widget.options.serialize = false", source)
+        self.assertIn("widget.options.canvasOnly = true", source)
+        self.assertIn("findDirectPreviewTargets(node)", source)
+        self.assertIn("app.queuePrompt(0, 1, previewTargets)", source)
+        self.assertNotIn("app.queuePrompt(0, 1, [String(node.id)])", source)
+        self.assertIn("directly connected Core PreviewAudio", source)
+        self.assertIn("No prompt was queued", source)
 
-    def test_audio_crop_preview_extension_does_not_depend_on_comfyui_audio_ui_whitelist(self):
+    def test_audio_crop_preview_extension_uses_host_audio_ui_pseudo_widget_contract(self):
         source = AUDIO_CROP_PREVIEW_JS.read_text(encoding="utf-8")
 
-        self.assertNotIn("AUDIO_UI", source)
-        self.assertNotIn("PreviewAudio", source)
+        self.assertIn("AUDIO_UI", source)
+        self.assertNotIn("node.addDOMWidget(AUDIO_WIDGET_NAME", source)
+        self.assertIn('const PREVIEW_AUDIO_NODE_CLASS = "PreviewAudio";', source)
         self.assertNotIn("SaveAudio", source)
 
 

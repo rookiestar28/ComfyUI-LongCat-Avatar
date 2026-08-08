@@ -41,8 +41,8 @@
       },
       "output": ["AUDIO"],
       "output_name": ["audio"],
-      "output_node": true,
-      "has_intermediate_output": false
+      "output_node": false,
+      "has_intermediate_output": true
     },
     "LongCat_Video_SM_AudioWindow": {
       "display_name": "LongCat Avatar Audio Window",

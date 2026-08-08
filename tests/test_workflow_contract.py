@@ -149,6 +149,23 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(workflow_nodes["LoadImage"]["widgets_values"][0], "")
         self.assertEqual(workflow_nodes["LoadAudio"]["widgets_values"][0], "")
 
+    def test_audio_crop_has_a_dedicated_direct_core_preview_sink(self):
+        workflow = load_workflow()
+        crop = next(node for node in workflow["nodes"] if node["type"] == "LongCat_Video_SM_AudioCrop")
+        previews = [node for node in workflow["nodes"] if node["type"] == "PreviewAudio"]
+        preview_ids = {node["id"] for node in previews}
+        direct_links = [
+            link
+            for link in workflow["links"]
+            if link[1] == crop["id"] and link[3] in preview_ids
+        ]
+
+        self.assertEqual(len(previews), 2)
+        self.assertEqual(len(direct_links), 1)
+        self.assertIn(direct_links[0][0], crop["outputs"][0]["links"])
+        self.assertEqual(previews[0]["properties"]["cnr_id"], "comfy-core")
+        self.assertEqual(previews[1]["properties"]["cnr_id"], "comfy-core")
+
 
 if __name__ == "__main__":
     unittest.main()

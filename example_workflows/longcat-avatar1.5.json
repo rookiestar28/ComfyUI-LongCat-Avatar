@@ -1,8 +1,8 @@
 {
   "id": "24406e80-db5d-4681-95f1-673239e92a0d",
   "revision": 0,
-  "last_node_id": 42,
-  "last_link_id": 61,
+  "last_node_id": 43,
+  "last_link_id": 62,
   "nodes": [
     {
       "id": 1,
@@ -612,7 +612,8 @@
           "type": "AUDIO",
           "links": [
             59,
-            61
+            61,
+            62
           ]
         }
       ],
@@ -625,6 +626,35 @@
         "0:27",
         "0:53"
       ]
+    },
+    {
+      "id": 43,
+      "type": "PreviewAudio",
+      "pos": [
+        -819.6165770576595,
+        3685.870465208753
+      ],
+      "size": [
+        270,
+        88
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 62
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "PreviewAudio",
+        "cnr_id": "comfy-core",
+        "ver": "0.24.0"
+      },
+      "widgets_values": []
     }
   ],
   "links": [
@@ -730,6 +760,14 @@
       0,
       3,
       1,
+      "AUDIO"
+    ],
+    [
+      62,
+      42,
+      0,
+      43,
+      0,
       "AUDIO"
     ]
   ],

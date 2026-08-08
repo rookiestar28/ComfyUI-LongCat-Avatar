@@ -438,7 +438,7 @@ class LongCat_Video_SM_AudioCrop(io.ComfyNode):
                 io.Audio.Output(display_name="audio"),
             ],
             hidden=[io.Hidden.prompt, io.Hidden.extra_pnginfo],
-            is_output_node=True,
+            has_intermediate_output=True,
         )
 
     @classmethod

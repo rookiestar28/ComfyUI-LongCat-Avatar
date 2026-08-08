@@ -38,6 +38,7 @@ class FakeSchema:
     outputs: list[FakePort] = field(default_factory=list)
     hidden: list[Any] = field(default_factory=list)
     is_output_node: bool = False
+    has_intermediate_output: bool = False
 
 
 class FakeNodeOutput(tuple):

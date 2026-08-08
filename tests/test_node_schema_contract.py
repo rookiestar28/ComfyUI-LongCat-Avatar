@@ -474,7 +474,8 @@ class NodeSchemaContractTests(unittest.TestCase):
         self.assertFalse(port_by_name(schema, "start_time").multiline)
         self.assertEqual(port_by_name(schema, "end_time").default, "1:00")
         self.assertEqual([port.display_name for port in schema.outputs], ["audio"])
-        self.assertTrue(schema.is_output_node)
+        self.assertFalse(schema.is_output_node)
+        self.assertTrue(schema.has_intermediate_output)
         self.assertEqual(schema.hidden, ["PROMPT", "EXTRA_PNGINFO"])
 
     def test_audio_crop_execute_returns_cropped_audio_and_preview_ui(self):
