@@ -3,13 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .checkpoint_contract import is_int8_checkpoint_source
+
 
 MAX_STREAMING_PREFETCH_BLOCKS = 64
 VAE_OFFLOAD_DEVICES = ("cpu", "cuda")
 OFFICIAL_DEFAULT_BASE_PRECISION = "bf16"
 SUPPORTED_BASE_PRECISIONS = (OFFICIAL_DEFAULT_BASE_PRECISION,)
 DISABLED_FP8_MODE = "disabled"
-OFFICIAL_INT8_SHARDED_SOURCE = "official_int8_sharded"
 MPS_EXPERIMENTAL_BRANCH = "mps/experimental-feasibility"
 MPS_NON_MERGE_CONDITION = (
     "Do not merge MPS inference into main until model load, audio encode, attention fallback, "
@@ -140,9 +141,11 @@ def validate_precision_runtime_request(
             raise ValueError("FP8 fast modes require CUDA compute capability 8.9 or newer.")
         raise NotImplementedError("FP8 runtime precision is not implemented for this release.")
 
-    quantization_source = "none"
-    if checkpoint_source == OFFICIAL_INT8_SHARDED_SOURCE:
-        quantization_source = OFFICIAL_INT8_SHARDED_SOURCE
+    # CRITICAL: ask `is_int8_checkpoint_source` and report the source itself. Comparing with one version's source
+    # name (the Avatar 1.5 INT8 constant this module used to carry) reported "none" for `official_v16_int8_sharded`,
+    # so a plan for an INT8 checkpoint claimed no quantization. A new INT8 source must be added to the checkpoint
+    # contract only; this decision follows it.
+    quantization_source = checkpoint_source if is_int8_checkpoint_source(checkpoint_source) else "none"
     return PrecisionRuntimePlan(
         base_precision=base_precision,
         fp8_mode=fp8_mode,

@@ -40,6 +40,7 @@ REQUIRED_ARCHIVE_PATHS = frozenset(
         "requirements.txt",
         "example_workflows/example.png",
         "example_workflows/longcat-avatar1.5.json",
+        "example_workflows/longcat-avatar1.6.json",
         "js/longcat_audio_crop_preview.js",
         "js/longcat_model_selector.js",
         "js/longcat_sampler_contract.js",
@@ -231,16 +232,38 @@ def _validate_identity(root: Path, entries: frozenset[str]) -> tuple[int, int, s
     if node_ids != EXPECTED_NODE_IDS:
         errors.append("node_list.json must contain exactly the nine registered node IDs.")
 
-    workflow = json.loads((root / "example_workflows" / "longcat-avatar1.5.json").read_text(encoding="utf-8"))
-    custom_nodes = [node for node in workflow.get("nodes", []) if str(node.get("type", "")).startswith("LongCat_")]
-    workflow_ids = frozenset(node.get("type") for node in custom_nodes)
-    if workflow_ids != EXPECTED_WORKFLOW_NODE_IDS:
-        errors.append("public workflow LongCat node subset does not match the accepted eight-node example.")
-    versions = {node.get("properties", {}).get("ver") for node in custom_nodes}
-    if len(versions) != 1:
-        errors.append("public workflow LongCat node versions must be identical.")
+    # CRITICAL: check every shipped example workflow, not one named file. A release can carry several examples (one
+    # per supported model version); an example that is not listed here would ship with no check on its node subset
+    # or its node versions, and nothing else in the archive audit would notice.
+    workflow_ids: set[str] = set()
+    versions: set = set()
+    for relative in _example_workflow_paths(entries):
+        workflow_path = root / relative
+        if not workflow_path.is_file():
+            continue  # A required path that is absent is already reported above.
+        workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+        custom_nodes = [node for node in workflow.get("nodes", []) if str(node.get("type", "")).startswith("LongCat_")]
+        file_ids = frozenset(node.get("type") for node in custom_nodes)
+        if file_ids != EXPECTED_WORKFLOW_NODE_IDS:
+            errors.append(f"{relative}: public workflow LongCat node subset does not match the accepted eight-node example.")
+        file_versions = {node.get("properties", {}).get("ver") for node in custom_nodes}
+        if len(file_versions) != 1:
+            errors.append(f"{relative}: public workflow LongCat node versions must be identical.")
+        workflow_ids |= file_ids
+        versions |= file_versions
+    if len(versions) > 1:
+        errors.append("public workflow LongCat node versions must be identical across every example workflow.")
     workflow_version = next(iter(versions), "")
     return len(node_ids), len(workflow_ids), str(workflow_version), errors
+
+
+def _example_workflow_paths(entries: frozenset[str]) -> list[str]:
+    """The example workflows the archive must carry plus any other JSON example the candidate lists."""
+    return sorted(
+        path
+        for path in entries | REQUIRED_ARCHIVE_PATHS
+        if path.startswith("example_workflows/") and path.endswith(".json")
+    )
 
 
 def _validate_output_path(root: Path, output: Path) -> Path:

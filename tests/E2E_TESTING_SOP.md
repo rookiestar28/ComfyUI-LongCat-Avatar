@@ -5,7 +5,9 @@ Status: Canonical browser acceptance procedure
 
 ## Purpose And Boundaries
 
-This procedure runs the public example workflow in real Chromium against exact ComfyUI Core 0.31.0 hosts serving Frontend 1.48.7 and 1.50.3. It is CPU-only, offline, loopback-only, uses a disposable in-memory SQLite database, and intercepts prompt submission; it does not download models, execute inference, use a GPU, or run code from `reference/`.
+This procedure runs the public example workflows in real Chromium against exact ComfyUI Core 0.31.0 hosts serving Frontend 1.48.7 and 1.50.3. It is CPU-only, offline, loopback-only, uses a disposable in-memory SQLite database, and intercepts prompt submission; it does not download models, execute inference, use a GPU, or run code from `reference/`.
+
+Two spec files share the harness. `current-frontend.spec.mjs` loads `example_workflows/longcat-avatar1.5.json`. `avatar-v16.spec.mjs` loads `example_workflows/longcat-avatar1.6.json` through the page-load helper in `support/workflow-page.mjs`, and also reads the saved 1.5 workflow on the current node schema. It checks the two Avatar 1.6 model cards, the two LoRA mix widgets, the Audio Encode `model_version` value, the prompt payload, a serialize and load round trip, and the Crop Preview sink. Both run in both projects, and both use the same hosts, ports, and prompt interception. A new example workflow gets its own spec file, which `playwright.config.mjs` discovers by the `*.spec.mjs` pattern.
 
 Generated server state, logs, screenshots, traces, npm cache, browsers, and exact host artifacts are private ignored evidence under `.tmp/`, `test-results/`, or `playwright-report/`. Never stage or publish them.
 

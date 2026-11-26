@@ -10,6 +10,7 @@ from pathlib import Path
 
 
 EXPECTED_PACKAGE_NAME = "comfyui-longcat-avatar"
+REQUIRED_EXAMPLE_WORKFLOWS = ("longcat-avatar1.5.json", "longcat-avatar1.6.json")
 EXPECTED_PUBLISHER_ID = "rookiestar"
 EXPECTED_REPOSITORY = "https://github.com/rookiestar28/ComfyUI-LongCat-Avatar"
 EXPECTED_OWNER = "rookiestar28"
@@ -283,13 +284,22 @@ def validate_repository(root: Path, *, require_finalized: bool) -> list[str]:
     errors.extend(validate_comfyignore(root / ".comfyignore"))
     errors.extend(validate_workflow(root / ".github" / "workflows" / "publish.yml"))
     errors.extend(validate_node_list(root / "node_list.json"))
-    errors.extend(
-        validate_example_workflow(
-            root / "example_workflows" / "longcat-avatar1.5.json",
-            expected_version=package_version,
+    # CRITICAL: validate every public example workflow, not one named file. Each model version ships its own
+    # example, and an example that is not covered here would reach the Registry with no check on its package
+    # attribution, its node version, or its path markers.
+    for workflow_path in example_workflow_paths(root):
+        errors.extend(
+            f"{workflow_path.name}: {error}"
+            for error in validate_example_workflow(workflow_path, expected_version=package_version)
         )
-    )
     return errors
+
+
+def example_workflow_paths(root: Path) -> list[Path]:
+    """The example workflows the repository must carry, plus any other `longcat-avatar*.json` present."""
+    folder = root / "example_workflows"
+    names = set(REQUIRED_EXAMPLE_WORKFLOWS) | {path.name for path in folder.glob("longcat-avatar*.json")}
+    return [folder / name for name in sorted(names)]
 
 
 def main(argv: list[str] | None = None) -> int:

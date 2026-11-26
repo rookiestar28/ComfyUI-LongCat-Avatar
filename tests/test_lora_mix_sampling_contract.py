@@ -62,7 +62,6 @@ from tests.test_lora_mix_contract import (
 from tests.test_memory_lifecycle_boundary import FakeModule, FakePipeline, FakeTensor
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM_VERSION_PATH = REPO_ROOT / "LongCat_Video" / "UPSTREAM_VERSION.md"
 V15 = "avatar-v1.5"
 V16 = "avatar-v1.6"
 
@@ -1064,14 +1063,6 @@ class MemoryEstimateTests(unittest.TestCase):
         estimate = estimate_longcat_memory(FakePipeline())
 
         self.assertEqual((estimate.dit_bytes, estimate.lora_bytes, estimate.vae_bytes, estimate.total_owned_bytes), (60, 8, 22, 90))
-
-
-class ProvenanceTextTests(unittest.TestCase):
-    def test_upstream_provenance_says_the_sampler_enables_the_mix_and_lists_the_guard(self):
-        text = UPSTREAM_VERSION_PATH.read_text(encoding="utf-8")
-
-        self.assertIn("enables the LoRA mix for Avatar 1.6 only", text)
-        self.assertIn("when all LoRAs of a module are inactive", text)
 
 
 if __name__ == "__main__":

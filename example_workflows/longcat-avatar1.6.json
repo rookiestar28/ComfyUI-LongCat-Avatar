@@ -1,0 +1,868 @@
+{
+  "id": "4e5b34e0-f714-48db-9af1-eada03406b8e",
+  "revision": 0,
+  "last_node_id": 43,
+  "last_link_id": 63,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LongCat_Video_SM_Model",
+      "pos": [
+        938.6989755410618,
+        3036.1532481101945
+      ],
+      "size": [
+        399.49818181818205,
+        190.79636363636382
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LongCat_Video_SM_Model",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.3.0"
+      },
+      "widgets_values": [
+        "official_v16_int8_sharded",
+        "sageattn",
+        true,
+        "LongCat-Video-Avatar-vae.safetensors",
+        "none"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "LongCat_Video_SM_Sampler",
+      "pos": [
+        962.5214492718509,
+        3290.686078612483
+      ],
+      "size": [
+        354.9399999999996,
+        406
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1
+        },
+        {
+          "name": "te_cond",
+          "type": "CONDITIONING",
+          "link": 53
+        },
+        {
+          "name": "au_cond",
+          "type": "CONDITIONING",
+          "link": 31
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 6
+        },
+        {
+          "name": "mux_audio",
+          "type": "AUDIO",
+          "link": 63
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [
+            2
+          ]
+        },
+        {
+          "name": "video_path",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LongCat_Video_SM_Sampler",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.3.0"
+      },
+      "widgets_values": [
+        "ai2v",
+        "480p",
+        585152663,
+        "randomize",
+        8,
+        1,
+        1,
+        12,
+        0,
+        0,
+        "",
+        "cuda",
+        false,
+        4,
+        1.0
+      ]
+    },
+    {
+      "id": 3,
+      "type": "CreateVideo",
+      "pos": [
+        1543.2238568624882,
+        2967.522071732671
+      ],
+      "size": [
+        284.52,
+        78
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 2
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 61
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.24.0",
+        "Node name for S&R": "CreateVideo"
+      },
+      "widgets_values": [
+        25
+      ]
+    },
+    {
+      "id": 4,
+      "type": "SaveVideo",
+      "pos": [
+        1465.1116661741655,
+        3084.7880744237054
+      ],
+      "size": [
+        547.8295012377932,
+        775.7442518566899
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 3
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.24.0",
+        "Node name for S&R": "SaveVideo"
+      },
+      "widgets_values": [
+        "video/ComfyUI",
+        "mp4",
+        "h264"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "LongCat_Video_SM_Encode",
+      "pos": [
+        304.4837763109388,
+        3377.8789056832006
+      ],
+      "size": [
+        500.49035829608545,
+        347.03032494456784
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "shape": 7,
+          "type": "CLIP",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "te_cond",
+          "type": "CONDITIONING",
+          "links": [
+            53
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LongCat_Video_SM_Encode",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.3.0"
+      },
+      "widgets_values": [
+        "",
+        "Close-up, Bright tones, overexposed, static, blurred details, subtitles, style, works, paintings, images, static, overall gray, worst quality, low quality, JPEG compression residue, ugly, incomplete, extra fingers, poorly drawn hands, poorly drawn faces, deformed, disfigured, misshapen limbs, fused fingers, still picture, messy background, three legs, many people in the background, walking backwards.",
+        "cuda",
+        "A blonde young woman sat on the grass singing, golden sunlight bathing her, a gentle breeze ruffling her hair, she completely absorbed in the music, her expression one of pure bliss. Her body and hands move gently to the rhythm of the music. best quality.",
+        "Close-up, Bright tones, overexposed, static, blurred details, subtitles, style, works, paintings, images, static, overall gray, worst quality, low quality, JPEG compression residue, ugly, incomplete, extra fingers, poorly drawn hands, poorly drawn faces, deformed, disfigured, misshapen limbs, fused fingers, still picture, messy background, three legs, many people in the background, walking backwards."
+      ]
+    },
+    {
+      "id": 7,
+      "type": "LoadImage",
+      "pos": [
+        -235.60620967358412,
+        3383.795502790406
+      ],
+      "size": [
+        270,
+        371.421875
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            6
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.24.0",
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "",
+        "image"
+      ]
+    },
+    {
+      "id": 8,
+      "type": "CLIPLoader",
+      "pos": [
+        315.28078587859324,
+        3216.174468727046
+      ],
+      "size": [
+        483.1712631176988,
+        106
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 2,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": []
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.24.0",
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+        "wan",
+        "default"
+      ]
+    },
+    {
+      "id": 15,
+      "type": "LoadAudio",
+      "pos": [
+        -1197.6355535685436,
+        3350.5910261885724
+      ],
+      "size": [
+        351.81818181818176,
+        136
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            58
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.24.0",
+        "Node name for S&R": "LoadAudio"
+      },
+      "widgets_values": [
+        "",
+        null,
+        null
+      ]
+    },
+    {
+      "id": 22,
+      "type": "LongCat_Video_SM_Audio",
+      "pos": [
+        -289.8617717664231,
+        3109.8766095258356
+      ],
+      "size": [
+        376.2925848204329,
+        170
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "audio_encoder",
+          "type": "AUDIO_ENCODER",
+          "link": 45
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 50
+        },
+        {
+          "name": "left_audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "au_cond",
+          "type": "CONDITIONING",
+          "links": [
+            31
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LongCat_Video_SM_Audio",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.3.0"
+      },
+      "widgets_values": [
+        25,
+        "para",
+        "",
+        "avatar-v1.6"
+      ]
+    },
+    {
+      "id": 25,
+      "type": "Note",
+      "pos": [
+        -1174.1821682852808,
+        3081.2555382872088
+      ],
+      "size": [
+        559.5,
+        91.453125
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "note",
+      "properties": {},
+      "widgets_values": [
+        "If there is no background music, you can skip the step of separating the vocals."
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 27,
+      "type": "LongCat_Video_SM_WhisperModel",
+      "pos": [
+        -283.74010921857274,
+        3002.911598401758
+      ],
+      "size": [
+        367.29999999999995,
+        58
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "AUDIO_ENCODER",
+          "type": "AUDIO_ENCODER",
+          "links": [
+            45
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LongCat_Video_SM_WhisperModel",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.3.0"
+      },
+      "widgets_values": [
+        "whisper-large-v3.safetensors"
+      ]
+    },
+    {
+      "id": 35,
+      "type": "LongCat_Video_SM_VocalModel",
+      "pos": [
+        -1202.6667450259542,
+        3242.621514060107
+      ],
+      "size": [
+        353.65124289772734,
+        59
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "AUDIO_ENCODER",
+          "type": "AUDIO_ENCODER",
+          "links": [
+            47
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LongCat_Video_SM_VocalModel",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.3.0"
+      },
+      "widgets_values": [
+        "Kim_Vocal_2.onnx"
+      ]
+    },
+    {
+      "id": 36,
+      "type": "LongCat_Video_SM_Vocal",
+      "pos": [
+        -796.1262760575277,
+        3412.780404080372
+      ],
+      "size": [
+        233.0494140625,
+        46
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "audio_encoder",
+          "type": "AUDIO_ENCODER",
+          "link": 47
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 59
+        }
+      ],
+      "outputs": [
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": [
+            50,
+            57
+          ]
+        },
+        {
+          "name": "audio_path",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LongCat_Video_SM_Vocal",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.3.0"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 38,
+      "type": "Note",
+      "pos": [
+        311.4767084970306,
+        3044.588934302369
+      ],
+      "size": [
+        476.23,
+        112.13312500000029
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "note",
+      "properties": {},
+      "widgets_values": [
+        "You can freely choose to use the Load CLIP + LongCat Avatar Text Encode node or the standalone LongCat Avatar Text Encode node. The latter loads the text encoder model from the LongCat official repository by default and has an automatic download function."
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 41,
+      "type": "PreviewAudio",
+      "pos": [
+        -819.6165770576595,
+        3543.870465208753
+      ],
+      "size": [
+        270,
+        88
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 57
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.24.0",
+        "Node name for S&R": "PreviewAudio"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 42,
+      "type": "LongCat_Video_SM_AudioCrop",
+      "pos": [
+        -1187.2006110516502,
+        3546.375765617976
+      ],
+      "size": [
+        336.2251953125,
+        152
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 58
+        }
+      ],
+      "outputs": [
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": [
+            59,
+            61,
+            62,
+            63
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LongCat_Video_SM_AudioCrop",
+        "cnr_id": "comfyui-longcat-avatar",
+        "ver": "0.3.0"
+      },
+      "widgets_values": [
+        "0:27",
+        "0:53"
+      ]
+    },
+    {
+      "id": 43,
+      "type": "PreviewAudio",
+      "pos": [
+        -819.6165770576595,
+        3685.870465208753
+      ],
+      "size": [
+        270,
+        88
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 62
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "PreviewAudio",
+        "cnr_id": "comfy-core",
+        "ver": "0.24.0"
+      },
+      "widgets_values": []
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "MODEL"
+    ],
+    [
+      2,
+      2,
+      0,
+      3,
+      0,
+      "IMAGE"
+    ],
+    [
+      3,
+      3,
+      0,
+      4,
+      0,
+      "VIDEO"
+    ],
+    [
+      6,
+      7,
+      0,
+      2,
+      3,
+      "IMAGE"
+    ],
+    [
+      31,
+      22,
+      0,
+      2,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      45,
+      27,
+      0,
+      22,
+      0,
+      "AUDIO_ENCODER"
+    ],
+    [
+      47,
+      35,
+      0,
+      36,
+      0,
+      "AUDIO_ENCODER"
+    ],
+    [
+      50,
+      36,
+      0,
+      22,
+      1,
+      "AUDIO"
+    ],
+    [
+      53,
+      5,
+      0,
+      2,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      57,
+      36,
+      0,
+      41,
+      0,
+      "AUDIO"
+    ],
+    [
+      58,
+      15,
+      0,
+      42,
+      0,
+      "AUDIO"
+    ],
+    [
+      59,
+      42,
+      0,
+      36,
+      1,
+      "AUDIO"
+    ],
+    [
+      61,
+      42,
+      0,
+      3,
+      1,
+      "AUDIO"
+    ],
+    [
+      62,
+      42,
+      0,
+      43,
+      0,
+      "AUDIO"
+    ],
+    [
+      63,
+      42,
+      0,
+      2,
+      4,
+      "AUDIO"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "daul or single",
+      "bounding": [
+        231.52864569682606,
+        2928.5351810600177,
+        1208.74349780485,
+        834.990240365576
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "人聲分離",
+      "bounding": [
+        -1206.978482711904,
+        2929.740934060109,
+        664.4343597746381,
+        832.2061106761189
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "single /dual",
+      "bounding": [
+        -532.9848890375133,
+        2927.4080719481403,
+        754.3556166565302,
+        367.1775000310031
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "Group",
+      "bounding": [
+        -530.7289059457484,
+        3308.7362528574113,
+        749.5444203871359,
+        455.1534049999991
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 6,
+      "title": "output",
+      "bounding": [
+        1452.9116661741657,
+        2927.459410516025,
+        478.4851422377933,
+        836.8101850935896
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.2143588810000039,
+      "offset": [
+        2774.5556797118693,
+        -1686.3898990923017
+      ]
+    },
+    "frontendVersion": "1.50.3",
+    "VHS_latentpreview": true,
+    "VHS_latentpreviewrate": 16,
+    "VHS_MetadataImage": false,
+    "VHS_KeepIntermediate": true
+  },
+  "version": 0.4
+}

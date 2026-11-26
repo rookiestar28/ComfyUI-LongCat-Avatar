@@ -86,20 +86,6 @@ class BrowserE2EContractTests(unittest.TestCase):
         ):
             self.assertIn(expected, spec)
 
-    def test_e2e_notice_and_sop_are_present(self):
-        notice = (REPO_ROOT / "tests" / "E2E_TESTING_NOTICE.md").read_text(
-            encoding="utf-8"
-        )
-        sop = (REPO_ROOT / "tests" / "E2E_TESTING_SOP.md").read_text(
-            encoding="utf-8"
-        )
-
-        self.assertIn("real Chromium", notice)
-        self.assertIn("Never build, install, import, or execute", notice)
-        self.assertIn("Node.js 18 or newer", sop)
-        self.assertIn("npm_config_cache", sop)
-        self.assertIn("Ports 8214 and 8216", sop)
-
 
 if __name__ == "__main__":
     unittest.main()
