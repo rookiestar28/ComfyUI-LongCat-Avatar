@@ -69,6 +69,10 @@ class LifecycleSnapshot:
     cleanup_failure_type: str | None = None
 
 
+def _pass_through_device(device: Any) -> Any:
+    return device
+
+
 class HostMemoryBridge:
     """Capability-checked bridge to non-private ComfyUI memory functions."""
 
@@ -86,34 +90,56 @@ class HostMemoryBridge:
         get_free_memory: Callable[[Any], Any],
         minimum_inference_memory: Callable[[], Any],
         soft_empty_cache: Callable[[], None],
+        device_factory: Callable[[str], Any] = _pass_through_device,
     ) -> None:
         self._free_memory = free_memory
         self._get_free_memory = get_free_memory
         self._minimum_inference_memory = minimum_inference_memory
         self._soft_empty_cache = soft_empty_cache
+        self._device_factory = device_factory
 
     @classmethod
-    def from_model_management(cls, model_management: Any) -> HostMemoryBridge:
+    def from_model_management(
+        cls,
+        model_management: Any,
+        *,
+        device_factory: Callable[[str], Any] = _pass_through_device,
+    ) -> HostMemoryBridge:
         missing = [name for name in cls._REQUIRED if not callable(getattr(model_management, name, None))]
         if missing:
             raise HostMemoryCompatibilityError(
                 "Current ComfyUI model_management is missing required public memory capabilities: "
                 + ", ".join(missing)
             )
-        return cls(**{name: getattr(model_management, name) for name in cls._REQUIRED})
+        return cls(
+            **{name: getattr(model_management, name) for name in cls._REQUIRED},
+            device_factory=device_factory,
+        )
 
     @classmethod
     def from_current_host(cls) -> HostMemoryBridge:
         import comfy.model_management as model_management
+        import torch
 
-        return cls.from_model_management(model_management)
+        # The production bridge converts the plan's device string with torch.device at the Core
+        # boundary (see prepare). The default factory stays a pass-through so a bridge built from
+        # any other model manager, such as a test fake, receives the string unchanged.
+        return cls.from_model_management(model_management, device_factory=torch.device)
 
     def prepare(self, owned_bytes: int, device: Any) -> HostPressureSnapshot:
+        # CRITICAL: ComfyUI Core's free_memory selects the models to unload with
+        # `shift_model.device == device`, and shift_model.device is a torch.device. A str such as
+        # "cuda:0" compares unequal to a torch.device, so passing the plan's string silently
+        # matches no model: nothing is unloaded, while get_free_memory(str) keeps working and the
+        # pressure snapshot still looks valid. RuntimePlan.device stays a str on purpose, so the
+        # conversion belongs here, once, at the Core boundary, and this one object goes to every
+        # Core call below. Do not move it inside RuntimePlan, and do not convert per call.
+        core_device = self._device_factory(device) if isinstance(device, str) else device
         reserve = max(0, int(self._minimum_inference_memory()))
         required = max(0, int(owned_bytes)) + reserve
-        before = max(0, int(self._get_free_memory(device)))
-        unloaded = self._free_memory(required, device)
-        after = max(0, int(self._get_free_memory(device)))
+        before = max(0, int(self._get_free_memory(core_device)))
+        unloaded = self._free_memory(required, core_device)
+        after = max(0, int(self._get_free_memory(core_device)))
         try:
             unloaded_count = len(unloaded) if unloaded is not None else 0
         except TypeError:
