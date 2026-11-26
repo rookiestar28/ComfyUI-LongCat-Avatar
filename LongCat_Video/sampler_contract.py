@@ -4,6 +4,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .lora_mix_contract import (
+    LORA_MIX_DEFAULT_ALPHA,
+    LORA_MIX_DEFAULT_STEPS,
+    LoraMixSelection,
+    resolve_lora_mix_selection,
+)
 from .model_contract import AVATAR_V15, normalize_sampling_parameters
 from .video_output import normalize_mux_audio_path
 
@@ -72,6 +78,7 @@ class SamplerExecutionRequest:
     block_num: int
     mux_audio_path: str
     offload_device: str
+    lora_mix: LoraMixSelection
 
 
 def select_sampler_mode(audio_conditioning: Mapping[str, Any]) -> str:
@@ -187,6 +194,9 @@ def build_sampler_execution_request(
     block_num: int,
     mux_audio_path: str | None,
     offload_device: str,
+    model_type: str = AVATAR_V15,
+    lora_mix_steps: int = LORA_MIX_DEFAULT_STEPS,
+    lora_mix_alpha: float = LORA_MIX_DEFAULT_ALPHA,
 ) -> SamplerExecutionRequest:
     mode = validate_sampler_inputs(
         audio_conditioning,
@@ -201,13 +211,16 @@ def build_sampler_execution_request(
         ref_img_index,
         mask_frame_range,
     )
+    # The model type is the loaded contract's, so an Avatar 1.6 run is normalized as Avatar 1.6. Both supported
+    # types force the same distill values today, so this is behavior-neutral for them.
     effective_steps, effective_text_cfg, effective_audio_cfg = normalize_sampling_parameters(
-        AVATAR_V15,
+        model_type,
         True,
         steps,
         text_guidance_scale,
         audio_guidance_scale,
     )
+    lora_mix = resolve_lora_mix_selection(model_type, lora_mix_steps, lora_mix_alpha)
     return SamplerExecutionRequest(
         mode=mode,
         stage_1=str(stage_1),
@@ -221,6 +234,7 @@ def build_sampler_execution_request(
         block_num=int(block_num),
         mux_audio_path=normalize_mux_audio_path(mux_audio_path),
         offload_device=str(offload_device),
+        lora_mix=lora_mix,
     )
 
 

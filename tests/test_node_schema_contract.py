@@ -303,7 +303,10 @@ class NodeSchemaContractTests(unittest.TestCase):
         self.assertIn("legacy", port_by_name(schema, "mux_audio_path").display_name.lower())
         self.assertEqual(port_by_name(schema, "mux_audio").port_type, "AUDIO")
         self.assertTrue(port_by_name(schema, "mux_audio").optional)
-        self.assertEqual(schema.inputs[-1].name, "mux_audio")
+        self.assertEqual(
+            [port.name for port in schema.inputs[-3:]],
+            ["mux_audio", "lora_mix_steps", "lora_mix_alpha"],
+        )
         self.assertEqual(port_by_name(schema, "offload_device").options, ["cpu", "cuda"])
         self.assertEqual(port_by_name(schema, "offload_device").default, "cpu")
         self.assertEqual(port_by_name(schema, "debug_mode").default, False)
@@ -421,6 +424,7 @@ class NodeSchemaContractTests(unittest.TestCase):
                     block_num=kwargs["block_num"],
                     mux_audio_path=mux_audio_path,
                     offload_device=kwargs["offload_device"],
+                    lora_mix=SimpleNamespace(model_type="avatar-v1.5", applicable=False, steps=4, alpha=1.0),
                 )
 
             node_module.build_sampler_execution_request = fake_build_sampler_execution_request

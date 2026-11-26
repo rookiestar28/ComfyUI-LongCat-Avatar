@@ -220,6 +220,7 @@ def generate_multi(pipe,condition,te_cond,device,seed,cond_image,resolution,
     ref_latent = latent[:, :, :1].clone()
     all_generated_frames = video
 
+    lora_mix_active = pipe.dit.lora_mix_config is not None
     for segment_idx in range(1, num_segments):
         print(f"Generating segment {segment_idx + 1}/{num_segments}...")
         segment_label = f"segment_{segment_idx + 1}"
@@ -250,8 +251,9 @@ def generate_multi(pipe,condition,te_cond,device,seed,cond_image,resolution,
             audio_guidance_scale=audio_guidance_scale,
             generator=generator,
             output_type='both',
-            use_kv_cache=True,
+            use_kv_cache=not lora_mix_active,
             # CRITICAL: official Avatar continuation keeps KV cache on GPU; CPU offload causes per-step host/device transfers and segment slowdown.
+            # A KV cache built under one LoRA state is invalid once set_lora_mix_step switches the state, so a LoRA mix run (config set) must not use it; upstream does the same (use_kv_cache = mix_steps == 0).
             offload_kv_cache=False,
             enhance_hf=True if not use_distill else False,
             audio_emb=audio_embs,

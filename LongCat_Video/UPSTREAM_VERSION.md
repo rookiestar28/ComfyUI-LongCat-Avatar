@@ -11,13 +11,17 @@ This directory contains a ComfyUI integration of selected LongCat-Video Avatar 1
 
 ## Partial Sync From Upstream 58eb336
 
-Upstream commit `58eb336edc5c8c63389838727e40b8c18434e54e` is synced only in part. The reference commit above stays the base of the embedded source. The ported pieces are inert until a caller enables them:
+Upstream commit `58eb336edc5c8c63389838727e40b8c18434e54e` is synced only in part. The reference commit above stays the base of the embedded source. The ported pieces do nothing unless a caller enables them; the Sampler node enables the LoRA mix for Avatar 1.6 only (`LongCat_Video/lora_mix_contract.py`), and every other caller leaves it off:
 
 - `LongCatVideoAvatarTransformer3DModel.enable_lora_mix` and `set_lora_mix_step` (per-step mixing of two LoRA networks), with their two state attributes.
 - The per-step `set_lora_mix_step` hook in the three denoising loops of `LongCatVideoAvatarPipeline` (`generate_at2v`, `generate_ai2v`, `generate_avc`). It does nothing unless a mix was enabled.
 - The `use_loudness_norm` switch, on by default, on the Whisper audio-embedding helpers and on the `get_audio_embedding` dispatch. The Wav2Vec2 path is unchanged.
 
 Intentionally not synced: the static `merge_lora` weight merge, the rotary and key/value reorder changes, the GPU rotary cache, and the FP8, compile, FlashAttention-3, context-parallel and prompt-cache paths.
+
+Local bug fix in the embedded DiT: `LongCatVideoAvatarTransformer3DModel._create_multi_lora_forward` returns the original module output when all LoRAs of a module are inactive. Upstream builds the LoRA sum from the Python integer `0` and calls `.to(...)` on it, which raises when a mix step leaves a module without an active LoRA.
+
+Local continuation rule in the two demo wrappers: continuation segments use the KV cache only when no LoRA mix is configured on the DiT (`use_kv_cache = mix_steps == 0` upstream).
 
 ## Embedded Source Boundary
 
@@ -39,6 +43,7 @@ The following paths are local ComfyUI integration and contract layers:
 - `LongCat_Video/checkpoint_contract.py`
 - `LongCat_Video/debug_profile.py`
 - `LongCat_Video/layer_streaming.py`
+- `LongCat_Video/lora_mix_contract.py`
 - `LongCat_Video/memory_lifecycle.py`
 - `LongCat_Video/model_contract.py`
 - `LongCat_Video/model_loading_contract.py`

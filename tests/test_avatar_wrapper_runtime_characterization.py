@@ -96,6 +96,8 @@ class _Torch:
 
 class _Pipe:
     model_type = "avatar-v1.5"
+    # The wrappers read the LoRA-mix state from the DiT to decide the continuation KV-cache policy.
+    dit = types.SimpleNamespace(lora_mix_config=None)
 
     def __init__(self):
         self.calls = []

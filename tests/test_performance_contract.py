@@ -200,7 +200,11 @@ class PerformanceContractTests(unittest.TestCase):
                     kwargs = {keyword.arg: keyword.value for keyword in call.keywords}
                     self.assertIn("use_kv_cache", kwargs)
                     self.assertIn("offload_kv_cache", kwargs)
-                    self.assertIs(kwargs["use_kv_cache"].value, True)
+                    # The cache stays on unless a LoRA mix is configured on the DiT (see the LoRA mix sampling tests).
+                    self.assertEqual(
+                        ast.dump(kwargs["use_kv_cache"]),
+                        ast.dump(ast.parse("not lora_mix_active", mode="eval").body),
+                    )
                     self.assertIs(kwargs["offload_kv_cache"].value, False)
                 self.assertIn("official Avatar continuation keeps KV cache on GPU", source)
 

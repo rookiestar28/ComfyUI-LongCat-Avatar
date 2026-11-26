@@ -16,10 +16,23 @@ from .LongCat_Video.audio_contract import (
 )
 from .LongCat_Video.audio_crop import crop_audio_payload
 from .LongCat_Video.bbox_contract import parse_person_boxes
+from .LongCat_Video.lora_mix_contract import (
+    LORA_MIX_DEFAULT_ALPHA,
+    LORA_MIX_DEFAULT_STEPS,
+    LORA_MIX_MAX_ALPHA,
+    LORA_MIX_MAX_STEPS,
+    LORA_MIX_MIN_ALPHA,
+    LORA_MIX_MIN_STEPS,
+    apply_lora_mix,
+    describe_lora_mix,
+    restore_lora_mix_baseline,
+)
 from .LongCat_Video.model_contract import (
     OFFICIAL_V15_DISTILL_AUDIO_CFG,
     OFFICIAL_V15_DISTILL_STEPS,
     OFFICIAL_V15_DISTILL_TEXT_CFG,
+    describe_ignored_lora_selection,
+    model_type_of,
 )
 from .LongCat_Video.performance_contract import (
     VAE_OFFLOAD_DEVICES,
@@ -256,6 +269,33 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
                     optional=True,
                     tooltip="Optional native ComfyUI AUDIO to mux into the generated video.",
                 ),
+                # CRITICAL: new inputs are appended after the last existing one. The frontend restores saved
+                # workflows by widget position, so inserting earlier would shift every saved value.
+                io.Int.Input(
+                    "lora_mix_steps",
+                    optional=True,
+                    default=LORA_MIX_DEFAULT_STEPS,
+                    min=LORA_MIX_MIN_STEPS,
+                    max=LORA_MIX_MAX_STEPS,
+                    step=1,
+                    tooltip=(
+                        "Avatar 1.6 only: the first N denoising steps mix the DMD and OPSD LoRAs, the remaining "
+                        "steps use OPSD only. A mixed run does not use the continuation KV cache, so videos with "
+                        "several segments take longer. Ignored for Avatar 1.5."
+                    ),
+                ),
+                io.Float.Input(
+                    "lora_mix_alpha",
+                    optional=True,
+                    default=LORA_MIX_DEFAULT_ALPHA,
+                    min=LORA_MIX_MIN_ALPHA,
+                    max=LORA_MIX_MAX_ALPHA,
+                    step=0.05,
+                    tooltip=(
+                        "Avatar 1.6 only: DMD weight in the mixed steps, as alpha * DMD + (1 - alpha) * OPSD. "
+                        "1.0 uses DMD only in those steps; 0.0 uses OPSD only. Ignored for Avatar 1.5."
+                    ),
+                ),
             ],
             outputs=[
                 io.Image.Output(display_name="image"),
@@ -293,6 +333,8 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
         offload_device="cpu",
         debug_mode=False,
         mux_audio=None,
+        lora_mix_steps=LORA_MIX_DEFAULT_STEPS,
+        lora_mix_alpha=LORA_MIX_DEFAULT_ALPHA,
     ) -> io.NodeOutput:
         runtime_device = get_runtime_device()
         debug_profile = LongCatDebugProfiler(bool(debug_mode), label="sampler", device=runtime_device)
@@ -311,6 +353,9 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
                 block_num=block_num,
                 mux_audio_path=mux_audio_path,
                 offload_device=offload_device,
+                model_type=model_type_of(model),
+                lora_mix_steps=lora_mix_steps,
+                lora_mix_alpha=lora_mix_alpha,
             )
             mux_source = select_mux_audio_source(
                 mux_audio,
@@ -333,6 +378,11 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
                 f"offload_dit_after_generate={getattr(runtime_plan, 'offload_dit_after_generate', 'unknown')}, "
                 f"vae_offload_device={getattr(runtime_plan, 'vae_offload_device', request.offload_device)}"
             )
+        print(f"[INFO] {describe_lora_mix(request.lora_mix)}")
+        model_contract = getattr(model, "model_contract", None)
+        ignored_lora_note = describe_ignored_lora_selection(model_contract) if model_contract is not None else None
+        if ignored_lora_note is not None:
+            print(f"[INFO] {ignored_lora_note}")
         def apply_profiled_runtime(active_model, active_plan):
             with debug_profile.phase("apply_runtime_plan"):
                 apply_runtime_plan(active_model, active_plan)
@@ -347,18 +397,33 @@ class LongCat_Video_SM_Sampler(io.ComfyNode):
             apply_runtime=apply_profiled_runtime,
             cleanup_runtime=cleanup_profiled_runtime,
         )
+        # Avatar 1.5 never reads model.dit here: its run is exactly the pre-mix flow.
+        mix_applies = request.lora_mix.applicable
         with runtime_lease:
-            with debug_profile.phase("prepare_image"):
-                cond_image = tensor2image(image) if request.stage_1 == "ai2v" else None
-            with debug_profile.phase("generate", mode=request.mode):
-                if request.mode == "multi":
-                    image=generate_multi(model,au_cond,te_cond,runtime_device,request.seed,cond_image,request.resolution,
-                        request.text_guidance_scale,request.audio_guidance_scale,request.steps,request.ref_img_index,request.mask_frame_range,model.use_distill,
-                        debug_profile=debug_profile.child("multi"))
-                else:
-                    image=generate(model,au_cond,te_cond,runtime_device,request.seed,request.stage_1,cond_image,request.resolution,
-                        request.text_guidance_scale,request.audio_guidance_scale,request.steps,request.ref_img_index,request.mask_frame_range,
-                        model.use_distill,debug_profile=debug_profile.child("single"))
+            try:
+                if mix_applies:
+                    with debug_profile.phase(
+                        "apply_lora_mix", steps=request.lora_mix.steps, alpha=request.lora_mix.alpha
+                    ):
+                        apply_lora_mix(model.dit, request.lora_mix)
+                with debug_profile.phase("prepare_image"):
+                    cond_image = tensor2image(image) if request.stage_1 == "ai2v" else None
+                with debug_profile.phase("generate", mode=request.mode):
+                    if request.mode == "multi":
+                        image=generate_multi(model,au_cond,te_cond,runtime_device,request.seed,cond_image,request.resolution,
+                            request.text_guidance_scale,request.audio_guidance_scale,request.steps,request.ref_img_index,request.mask_frame_range,model.use_distill,
+                            debug_profile=debug_profile.child("multi"))
+                    else:
+                        image=generate(model,au_cond,te_cond,runtime_device,request.seed,request.stage_1,cond_image,request.resolution,
+                            request.text_guidance_scale,request.audio_guidance_scale,request.steps,request.ref_img_index,request.mask_frame_range,
+                            model.use_distill,debug_profile=debug_profile.child("single"))
+            finally:
+                # CRITICAL: the model object is cached and reused across workflow runs, so the mix must be undone
+                # on every exit path (success, generation error, or interruption). The restore runs inside the
+                # runtime lease, before its cleanup moves the DiT, and it is a no-op for Avatar 1.5.
+                if mix_applies:
+                    with debug_profile.phase("restore_lora_mix"):
+                        restore_lora_mix_baseline(model.dit)
         with debug_profile.phase("save_muxed_video", enabled=mux_source.enabled, mode=request.mode):
             with materialized_mux_audio(
                 mux_source,

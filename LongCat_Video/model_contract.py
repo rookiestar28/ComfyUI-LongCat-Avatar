@@ -104,6 +104,24 @@ def pipeline_model_type(model_type: str) -> str:
     return PIPELINE_MODEL_FAMILY[_require_model_type(model_type)]
 
 
+def require_supported_model_type(model_type: str) -> str:
+    """Return ``model_type`` when the plugin supports it; raise the contract's ``ValueError`` otherwise."""
+    return _require_model_type(model_type)
+
+
+def model_type_of(model: object) -> str:
+    """Return the plugin model type of a loaded model: the one its contract records, else Avatar 1.5.
+
+    CRITICAL: read the type from ``model.model_contract``, never from ``pipe.model_type``. The pipeline carries the
+    embedded pipeline's model *family* (Avatar 1.6 runs as the "avatar-v1.5" family), so a switch keyed on the
+    pipeline value would treat an Avatar 1.6 model as Avatar 1.5 and skip every 1.6-only step.
+    """
+    contract = getattr(model, "model_contract", None)
+    if contract is None:
+        return AVATAR_V15
+    return _require_model_type(contract.model_type)
+
+
 def _require_file(path: str | None, label: str) -> str:
     if not path:
         raise FileNotFoundError(f"Missing {label}: no file was selected.")

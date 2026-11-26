@@ -397,6 +397,14 @@ class LongCatVideoAvatarTransformer3DModel(
             # 执行原始的模块前向传播（不受LoRA设备影响）
             org_output = module.org_forward(x, *args, **kwargs)
 
+            # CRITICAL (local fix, not upstream): when every LoRA of this module is inactive, the output is the
+            # original one. A LoRA mix switches DMD/OPSD per step and can leave all LoRAs of a module with
+            # use_lora False; the loop below then adds nothing, total_lora_output stays the Python int 0, and
+            # ``total_lora_output.to(weight_dtype)`` raises AttributeError. Do not remove this early return or
+            # replace the 0 with a tensor: that would add a tensor allocation to every module of every step.
+            if not any(lora.use_lora for lora in loras):
+                return org_output
+
             total_lora_output = 0
             for lora in loras:
                 if lora.use_lora:
