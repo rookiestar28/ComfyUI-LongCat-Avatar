@@ -280,12 +280,21 @@ test.describe("current ComfyUI frontend browser contract", () => {
       .locator(".longcat-model-dropdown__title")
       .allTextContents();
     const expandedBox = await selector.boundingBox();
-    const dropdownMetrics = await selector.getByRole("listbox").evaluate((element) => ({
-      clientHeight: element.clientHeight,
-      scrollHeight: element.scrollHeight,
-    }));
+    const dropdownMetrics = await selector.getByRole("listbox").evaluate((element) => {
+      const listBounds = element.getBoundingClientRect();
+      const scaleY = listBounds.height / element.offsetHeight;
+      const fifthCard = element.querySelectorAll(".longcat-model-dropdown__item")[4];
+      const clientTop = listBounds.top + element.clientTop * scaleY;
+      const fifthCardBottom = (fifthCard.getBoundingClientRect().bottom - clientTop) / scaleY;
+      const bottomPadding = Number.parseFloat(getComputedStyle(element).paddingBottom);
+      return {
+        clientHeight: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+        fiveCardHeight: fifthCardBottom + bottomPadding,
+      };
+    });
     expect(expandedBox.height).toBeLessThanOrEqual(openBox.height + 2);
-    expect(dropdownMetrics.clientHeight).toBeLessThanOrEqual(142);
+    expect(Math.abs(dropdownMetrics.clientHeight - dropdownMetrics.fiveCardHeight)).toBeLessThanOrEqual(1);
     expect(dropdownMetrics.scrollHeight).toBeGreaterThan(dropdownMetrics.clientHeight);
     await selector.getByRole("button", { name: /future_host_mode/ }).scrollIntoViewIfNeeded();
     const currentPath = testInfo.outputPath(

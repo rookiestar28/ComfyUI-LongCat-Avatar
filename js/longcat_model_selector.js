@@ -437,6 +437,15 @@ function showDropdown(node, widget, root, label, icon, path) {
 
   dropdown.addEventListener("pointerdown", (event) => event.stopPropagation());
   root.append(dropdown);
+  const builtInModeCount = Object.keys(MODES).length;
+  if (values.length > builtInModeCount) {
+    // The positioned list starts with a header, then one child per option.
+    const lastVisibleCard = dropdown.children[builtInModeCount];
+    const contentBottom = lastVisibleCard.offsetTop + lastVisibleCard.offsetHeight;
+    const bottomPadding = Number.parseFloat(getComputedStyle(dropdown).paddingBottom);
+    const verticalBorders = dropdown.offsetHeight - dropdown.clientHeight;
+    dropdown.style.maxHeight = (contentBottom + bottomPadding + verticalBorders) + "px";
+  }
   root.__longcatDropdownOpen = true;
   openDropdown = { dropdown, root, node };
   setTimeout(() => document.addEventListener("pointerdown", closeDropdown, { once: true }), 0);
