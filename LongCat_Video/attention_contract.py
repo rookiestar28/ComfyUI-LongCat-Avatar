@@ -11,6 +11,7 @@ ATTENTION_MODE_FLASH_ATTN_3 = "flash_attn_3"
 ATTENTION_MODE_XFORMERS = "xformers"
 ATTENTION_MODE_SAGEATTN = "sageattn"
 ATTENTION_MODE_SAGEATTN_3 = "sageattn_3"
+ATTENTION_MODE_COMFY_KITCHEN_INT8 = "comfy_kitchen_int8"
 
 ATTENTION_MODES = (
     ATTENTION_MODE_AUTO,
@@ -20,6 +21,7 @@ ATTENTION_MODES = (
     ATTENTION_MODE_XFORMERS,
     ATTENTION_MODE_SAGEATTN,
     ATTENTION_MODE_SAGEATTN_3,
+    ATTENTION_MODE_COMFY_KITCHEN_INT8,
 )
 
 _ATTENTION_FLAG_DEFAULTS = {
@@ -28,6 +30,7 @@ _ATTENTION_FLAG_DEFAULTS = {
     "enable_xformers": False,
     "enable_sageattn": False,
     "enable_sageattn3": False,
+    "enable_ck_int8": False,
 }
 
 _ATTENTION_MODE_FLAGS = {
@@ -36,6 +39,7 @@ _ATTENTION_MODE_FLAGS = {
     ATTENTION_MODE_XFORMERS: "enable_xformers",
     ATTENTION_MODE_SAGEATTN: "enable_sageattn",
     ATTENTION_MODE_SAGEATTN_3: "enable_sageattn3",
+    ATTENTION_MODE_COMFY_KITCHEN_INT8: "enable_ck_int8",
 }
 
 _BACKEND_CANDIDATES = {
@@ -74,6 +78,7 @@ def apply_attention_mode_to_config(config, attention_mode):
     mode = normalize_attention_mode(attention_mode)
     updated = dict(config)
     if mode == ATTENTION_MODE_AUTO:
+        updated.pop("enable_ck_int8", None)
         return updated
 
     updated.update(attention_mode_config_overrides(mode))
@@ -96,6 +101,10 @@ def attention_mode_config_overrides(attention_mode):
         updated["enable_sageattn"] = True
     elif mode == ATTENTION_MODE_SAGEATTN_3:
         updated["enable_sageattn3"] = True
+    elif mode == ATTENTION_MODE_COMFY_KITCHEN_INT8:
+        updated["enable_ck_int8"] = True
+        # BSA runs before dense dispatch and uses Triton. CK must override checkpoint BSA.
+        updated["enable_bsa"] = False
     elif mode != ATTENTION_MODE_SDPA:
         raise ValueError(f"Unsupported attention_mode: {mode}")
     return updated
@@ -118,6 +127,10 @@ def inspect_attention_backend(attention_mode) -> AttentionBackendStatus:
         return AttentionBackendStatus(mode, True, None, "auto preserves checkpoint config")
     if mode == ATTENTION_MODE_SDPA:
         return AttentionBackendStatus(mode, True, "torch.nn.functional.scaled_dot_product_attention", "built in")
+    if mode == ATTENTION_MODE_COMFY_KITCHEN_INT8:
+        return AttentionBackendStatus(
+            mode, True, None, "capability deferred to CUDA dispatch, with SDPA fallback"
+        )
     if mode == ATTENTION_MODE_SAGEATTN_3:
         backend = _first_available_backend(_BACKEND_CANDIDATES[mode])
         if backend is None:
@@ -170,6 +183,8 @@ def attention_config_flags(config) -> dict[str, bool]:
 def attention_diagnostic_lines(attention_mode, config) -> tuple[str, ...]:
     mode = normalize_attention_mode(attention_mode)
     flags = attention_config_flags(config)
+    if mode == ATTENTION_MODE_COMFY_KITCHEN_INT8:
+        flags["enable_bsa"] = bool(config.get("enable_bsa", False))
     enabled_modes = [
         candidate_mode
         for candidate_mode, flag_name in _ATTENTION_MODE_FLAGS.items()

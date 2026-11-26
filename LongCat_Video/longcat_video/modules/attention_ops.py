@@ -1,9 +1,18 @@
 import importlib
+from functools import lru_cache
+from threading import Lock
 
 import torch
 import torch.nn.functional as F
 
+from ...attention_contract import ATTENTION_MODE_COMFY_KITCHEN_INT8
+
 _WARNED_FALLBACKS = set()
+_FALLBACK_WARNING_LOCK = Lock()
+_CK_KERNEL_UNAVAILABLE = (
+    "INT8 attention requires the comfy-kitchen CUDA extension on SM75 or newer, "
+    "or the HIP extension on an AMD device with matrix cores (RDNA3 or newer)"
+)
 
 
 def callable_or_none(module_name, attr_name):
@@ -17,14 +26,54 @@ def callable_or_none(module_name, attr_name):
 
 def warn_attention_fallback(backend, reason, fallback="SDPA"):
     key = (backend, reason, fallback)
-    if key in _WARNED_FALLBACKS:
-        return
-    _WARNED_FALLBACKS.add(key)
+    with _FALLBACK_WARNING_LOCK:
+        if key in _WARNED_FALLBACKS:
+            return
+        _WARNED_FALLBACKS.add(key)
     print(f"[WARN] LongCat attention backend '{backend}' unavailable: {reason}; falling back to {fallback}.")
 
 
 def sdpa_attention(q, k, v, attn_mask=None):
     return F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, dropout_p=0.0)
+
+
+@lru_cache(maxsize=1)
+def _resolve_ck_int8():
+    try:
+        module = importlib.import_module("comfy_kitchen")
+    except ModuleNotFoundError as exc:
+        if exc.name != "comfy_kitchen":
+            raise
+        return None
+    return getattr(module, "int8_attention", None), getattr(module, "int8_attention_is_available", None)
+
+
+def ck_int8_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> torch.Tensor | None:
+    mode = ATTENTION_MODE_COMFY_KITCHEN_INT8
+    if q.device.type != "cuda" or torch.version.hip is not None:
+        warn_attention_fallback(mode, "unsupported device")
+        return None
+
+    backend = _resolve_ck_int8()
+    if backend is None:
+        warn_attention_fallback(mode, "missing package")
+        return None
+    kernel, is_available = backend
+    if not callable(kernel) or not callable(is_available):
+        warn_attention_fallback(mode, "missing API")
+        return None
+    if not is_available(q.device):
+        warn_attention_fallback(mode, "unsupported device")
+        return None
+
+    try:
+        return kernel(q, k.to(q.dtype), v.to(q.dtype))
+    except RuntimeError as exc:
+        # Only the operator's explicit availability error is recoverable. Guard hits and CUDA faults must escape.
+        if type(exc) is not RuntimeError or str(exc) != _CK_KERNEL_UNAVAILABLE:
+            raise
+        warn_attention_fallback(mode, "recoverable dispatch error")
+        return None
 
 
 def sage_attention(q, k, v):

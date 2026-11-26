@@ -2,6 +2,7 @@ import ast
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import LongCat_Video.attention_contract as attention_contract
 from LongCat_Video.attention_contract import (
@@ -52,6 +53,7 @@ class AttentionContractTests(unittest.TestCase):
                 "xformers",
                 "sageattn",
                 "sageattn_3",
+                "comfy_kitchen_int8",
             ),
         )
 
@@ -84,6 +86,7 @@ class AttentionContractTests(unittest.TestCase):
                         "enable_xformers": True,
                         "enable_sageattn": True,
                         "enable_sageattn3": True,
+                        "enable_bsa": True,
                     },
                     mode,
                 )
@@ -93,9 +96,47 @@ class AttentionContractTests(unittest.TestCase):
                     "enable_xformers": False,
                     "enable_sageattn": False,
                     "enable_sageattn3": False,
+                    "enable_ck_int8": False,
+                    "enable_bsa": True,
                 }
                 expected.update(expected_enabled)
-                self.assertEqual({key: config[key] for key in expected}, expected)
+                self.assertEqual({key: config[key] for key in expected.keys() & config.keys()}, expected)
+
+    def test_ck_replaces_conflicting_checkpoint_attention_flags(self):
+        mode = "comfy_kitchen_int8"
+        self.assertIn(mode, ATTENTION_MODES)
+        checkpoint = {
+            "enable_flashattn2": True,
+            "enable_flashattn3": True,
+            "enable_xformers": True,
+            "enable_sageattn": True,
+            "enable_sageattn3": True,
+            "enable_bsa": True,
+        }
+        selected = apply_attention_mode_to_config(checkpoint, mode)
+        self.assertEqual(selected, dict.fromkeys(checkpoint, False) | {"enable_ck_int8": True})
+        self.assertTrue(all(checkpoint.values()))
+
+    def test_auto_cannot_enable_ck_from_checkpoint(self):
+        checkpoint = {"enable_ck_int8": True, "enable_bsa": True, "enable_flashattn2": True}
+        selected = apply_attention_mode_to_config(checkpoint, ATTENTION_MODE_AUTO)
+        self.assertFalse(selected.get("enable_ck_int8", False))
+        self.assertTrue(selected["enable_bsa"])
+        self.assertTrue(selected["enable_flashattn2"])
+        self.assertEqual(attention_mode_config_overrides(ATTENTION_MODE_AUTO), {})
+
+    def test_ck_selection_does_not_import_optional_modules_at_load(self):
+        mode = "comfy_kitchen_int8"
+        self.assertIn(mode, ATTENTION_MODES)
+        with patch.object(attention_contract.importlib, "import_module") as importer:
+            self.assertTrue(validate_attention_mode_availability(mode).available)
+            diagnostic = "\n".join(
+                attention_diagnostic_lines(mode, apply_attention_mode_to_config({}, mode))
+            )
+        importer.assert_not_called()
+        self.assertIn("enable_ck_int8=True", diagnostic)
+        self.assertIn("enable_bsa=False", diagnostic)
+        self.assertIn("deferred", diagnostic)
 
     def test_normalize_rejects_unknown_mode(self):
         self.assertEqual(normalize_attention_mode(None), ATTENTION_MODE_AUTO)

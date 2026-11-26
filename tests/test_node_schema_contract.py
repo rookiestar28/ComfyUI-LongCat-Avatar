@@ -118,8 +118,9 @@ class NodeSchemaContractTests(unittest.TestCase):
                 "official_v16_int8_sharded",
             ],
         )
+        attention_mode = port_by_name(schema, "attention_mode")
         self.assertEqual(
-            list(port_by_name(schema, "attention_mode").options),
+            list(attention_mode.options),
             [
                 "auto",
                 "sdpa",
@@ -128,8 +129,10 @@ class NodeSchemaContractTests(unittest.TestCase):
                 "xformers",
                 "sageattn",
                 "sageattn_3",
+                "comfy_kitchen_int8",
             ],
         )
+        self.assertIsNotNone(attention_mode.tooltip)
         self.assertEqual(port_by_name(schema, "auto_download_missing_weights").port_type, "BOOLEAN")
         self.assertIs(port_by_name(schema, "auto_download_missing_weights").default, True)
         self.assertIn("LongCat-Video-Avatar-vae.safetensors", port_by_name(schema, "vae").options)

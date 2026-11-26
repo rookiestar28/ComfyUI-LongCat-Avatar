@@ -157,7 +157,14 @@ class LongCat_Video_SM_Model(io.ComfyNode):
             category="LongCat Avatar",
             inputs=[
                 io.Combo.Input("inference_weight_mode",options=INFERENCE_WEIGHT_MODES),
-                io.Combo.Input("attention_mode",options=ATTENTION_MODES),
+                io.Combo.Input(
+                    "attention_mode",
+                    options=ATTENTION_MODES,
+                    tooltip=(
+                        "Select comfy_kitchen_int8 for prebuilt INT8 Avatar self and audio attention "
+                        "on supported NVIDIA CUDA. Text attention uses SDPA. Unavailable kernels fall back to SDPA."
+                    ),
+                ),
                 io.Boolean.Input("auto_download_missing_weights", default=True),
                 io.Combo.Input("vae",options= ["none"] + folder_paths.get_filename_list("vae")),
                 io.Combo.Input("lora",options= ["none"] + folder_paths.get_filename_list("loras")),

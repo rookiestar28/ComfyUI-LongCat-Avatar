@@ -40,7 +40,8 @@ class LongCatAvatarSingleStreamBlock(nn.Module):
         output_dim=768,
         audio_prenorm=True,
         class_range=24,
-        class_interval=4
+        class_interval=4,
+        enable_ck_int8: bool = False,
     ):
         super().__init__()
 
@@ -72,6 +73,7 @@ class LongCatAvatarSingleStreamBlock(nn.Module):
             enable_sageattn=enable_sageattn,
             enable_sageattn3=enable_sageattn3,
             enable_bsa=enable_bsa,
+            enable_ck_int8=enable_ck_int8,
             bsa_params=bsa_params,
             cp_split_hw=cp_split_hw
         )
@@ -99,6 +101,7 @@ class LongCatAvatarSingleStreamBlock(nn.Module):
                 enable_xformers=enable_xformers,
                 enable_sageattn=enable_sageattn,
                 enable_sageattn3=enable_sageattn3,
+                enable_ck_int8=enable_ck_int8,
             )
 
         self.ffn = FeedForwardSwiGLU(dim=hidden_size, hidden_dim=int(hidden_size * mlp_ratio))
@@ -238,7 +241,8 @@ class LongCatVideoAvatarTransformer3DModel(
         vae_scale: int = 4,
         audio_prenorm: bool = False,
         class_range: int = 24,
-        class_interval: int = 4
+        class_interval: int = 4,
+        enable_ck_int8: bool = False,
     ) -> None:
         super().__init__()
 
@@ -269,6 +273,7 @@ class LongCatVideoAvatarTransformer3DModel(
                     enable_sageattn=enable_sageattn,
                     enable_sageattn3=enable_sageattn3,
                     enable_bsa=enable_bsa,
+                    enable_ck_int8=enable_ck_int8,
                     bsa_params=bsa_params,
                     cp_split_hw=cp_split_hw,
                     output_dim=output_dim,

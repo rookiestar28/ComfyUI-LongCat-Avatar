@@ -9,6 +9,7 @@ from .rope_3d import RotaryPositionalEmbedding
 from ..blocks import RMSNorm_FP32
 from ..attention_ops import (
     callable_or_none as _callable_or_none,
+    ck_int8_attention,
     sage_attention,
     sage_attention_3,
     sdpa_attention as _sdpa_attention,
@@ -52,7 +53,8 @@ class Attention(nn.Module):
         enable_sageattn3: bool = False,
         enable_bsa: bool = False,
         bsa_params: dict = None,
-        cp_split_hw: Optional[List[int]] = None
+        cp_split_hw: Optional[List[int]] = None,
+        enable_ck_int8: bool = False,
     ) -> None:
         super().__init__()
         assert dim % num_heads == 0, "dim should be divisible by num_heads"
@@ -65,6 +67,7 @@ class Attention(nn.Module):
         self.enable_xformers = enable_xformers
         self.enable_sageattn = enable_sageattn
         self.enable_sageattn3 = enable_sageattn3
+        self.enable_ck_int8 = enable_ck_int8
         self.enable_bsa = enable_bsa
         self.bsa_params = bsa_params
         self.cp_split_hw = cp_split_hw
@@ -98,6 +101,11 @@ class Attention(nn.Module):
             latent_shape_q = (Tq, H, W)
             latent_shape_k = (Tk, H, W)
             x = _load_bsa_attention()(q, k, v, latent_shape_q, latent_shape_k, **self.bsa_params)
+        elif self.enable_ck_int8 and SQ > 0 and SKV > 0:
+            # Reference masking can create empty query slices. Keep those on the existing SDPA path.
+            x = ck_int8_attention(q, k, v)
+            if x is None:
+                x = _sdpa_attention(q, k, v)
         elif self.enable_sageattn3:
             # IMPORTANT: optional SageAttention kernels must stay lazy; many ComfyUI installs lack the wheel.
             x = sage_attention_3(q, k, v)
@@ -342,6 +350,7 @@ class SingleStreamAttention(nn.Module):
         enable_xformers: bool = False,
         enable_sageattn: bool = False,
         enable_sageattn3: bool = False,
+        enable_ck_int8: bool = False,
     ) -> None:
         super().__init__()
         assert dim % num_heads == 0, "dim should be divisible by num_heads"
@@ -356,6 +365,7 @@ class SingleStreamAttention(nn.Module):
         self.enable_xformers = enable_xformers
         self.enable_sageattn = enable_sageattn
         self.enable_sageattn3 = enable_sageattn3
+        self.enable_ck_int8 = enable_ck_int8
 
         self.q_linear = nn.Linear(dim, dim, bias=qkv_bias)
         self.q_norm = RMSNorm_FP32(self.head_dim, eps=eps) if qk_norm else nn.Identity()
@@ -443,7 +453,11 @@ class SingleStreamAttention(nn.Module):
         # the sequence length, H the number of heads, and K the embeding size per head
 
 
-        if self.enable_sageattn3:
+        if self.enable_ck_int8:
+            x = ck_int8_attention(q, encoder_k, encoder_v)
+            if x is None:
+                x = _sdpa_attention(q, encoder_k, encoder_v)
+        elif self.enable_sageattn3:
             x = sage_attention_3(q, encoder_k, encoder_v)
             if x is None:
                 x = _sdpa_attention(q, encoder_k, encoder_v)

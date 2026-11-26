@@ -15,6 +15,15 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
+<summary><strong>Prebuilt CUDA INT8 attention for Avatar</strong></summary>
+
+- Select `comfy_kitchen_int8` in the Model node to use prebuilt INT8 self and audio attention on supported NVIDIA CUDA hardware. Text attention uses PyTorch SDPA, which also handles fallback when the optional kernel is unavailable.
+- On a Windows RTX PRO 6000 Blackwell host, this mode completed single-audio generation with Avatar 1.6 INT8 in one segment and Avatar 1.5 INT8 in two segments.
+
+</details>
+
+<details>
+
 <summary><strong>Avatar 1.6 support, with a live-run observation on a CUDA host</strong></summary>
 
 - Added Avatar 1.6 as a second supported model version. The model node has two new weight modes, `official_v16_sharded` and `official_v16_int8_sharded`, with selector cards, a pinned and bounded automatic download of the official Avatar 1.6 checkpoint, and the official DMD and OPSD LoRA pair loaded automatically from the checkpoint, so no separate LoRA file is needed. Existing Avatar 1.5 workflows and their saved values keep working unchanged.
@@ -77,7 +86,9 @@ Generation was observed separately, on a different host, on 2026-11-26: Windows,
 
 Each output had the frame count that the segment arithmetic expects, a non-constant and moving picture, and an audio track of the video's length. Those are completion and sanity checks; they are not a lip-sync, identity, or image-quality claim.
 
-Every one of these runs used `attention_mode=sdpa`. Both bundled example workflows save `sageattn`, and generation with `sageattn` was not verified on that host (SageAttention's Triton kernels build a small helper library the first time they run on Windows). Any timing in this README is a timing of `sdpa`. Avatar 1.6 BF16 generation, two-speaker generation, 720p generation with Avatar 1.6, and macOS or MLX with Avatar 1.6 were not run.
+Every run in this table used `attention_mode=sdpa`. Both bundled example workflows save `sageattn`, and generation with `sageattn` was not verified on that host (SageAttention's Triton kernels build a small helper library the first time they run on Windows). Avatar 1.6 BF16 generation, two-speaker generation, 720p generation with Avatar 1.6, and macOS or MLX with Avatar 1.6 were not run.
+
+With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` completed Avatar 1.6 INT8 single-audio generation in one segment (75 frames at 25 fps) and Avatar 1.5 INT8 single-audio generation in two segments (150 frames at 25 fps). The Avatar 1.5 run used the continuation KV cache for the second segment. Both runs exercised the prebuilt kernel for self and audio attention and used SDPA for text attention.
 
 ## Table of Contents
 
@@ -114,7 +125,7 @@ Every one of these runs used `attention_mode=sdpa`. Both bundled example workflo
 | Official sharded DiT | Supported for Avatar 1.5 and Avatar 1.6 `base_model/` checkpoints |
 | Official sharded INT8 DiT | Supported for Avatar 1.5 and Avatar 1.6 `base_model_int8/` checkpoints |
 | Manifest-backed official weight download | Supported for known official Avatar 1.5 and Avatar 1.6 sharded DiT assets (Avatar 1.6 also includes `scheduler/` and the LoRA pair) and shared LongCat text encoder assets |
-| Selectable attention backends | Supported for `auto`, `sdpa`, `flash_attn_2`, `flash_attn_3`, `xformers`, and `sageattn`; `sageattn_3` is exposed as a reserved option but currently fails fast because LongCat varlen cross-attention wiring is incomplete |
+| Selectable attention backends | Supported for `auto`, `sdpa`, `flash_attn_2`, `flash_attn_3`, `xformers`, `sageattn`, and `comfy_kitchen_int8`. The reserved `sageattn_3` option fails fast because LongCat varlen cross-attention wiring is incomplete. |
 | GGUF DiT | Not supported yet |
 | Avatar 1.0 | Not supported by this ComfyUI contract |
 | CPU or MPS inference | Not supported for the CUDA-only model path |
@@ -369,6 +380,9 @@ Typical graph order:
 | `xformers` | Forces xFormers memory-efficient attention. The loader raises a clear error if xFormers is unavailable. |
 | `sageattn` | Forces SageAttention for DiT attention. The loader raises a clear error if SageAttention is unavailable. |
 | `sageattn_3` | Reserved for SageAttention3 Blackwell kernels. It currently raises a clear error even when a candidate backend is present because LongCat text varlen cross-attention support is not fully wired; use `sageattn` instead. |
+| `comfy_kitchen_int8` | Opt-in prebuilt INT8 self-attention and audio cross-attention on supported NVIDIA CUDA hardware. Text cross-attention uses SDPA. The node falls back to SDPA with a warning when the optional backend is unavailable. |
+
+For `comfy_kitchen_int8`, use a comfy-kitchen wheel with prebuilt INT8 attention in the Python environment that launches ComfyUI. The mode uses SDPA on other devices and when the installed wheel lacks the required kernel. It emits one warning per fallback reason per process. Select the model's checkpoint independently with `inference_weight_mode`.
 
 SageAttention support is optional. Install and validate the package in the same Python environment that launches ComfyUI. The node uses lazy imports and does not require SageAttention for startup or CPU-only tests. At model load, the console prints the requested `attention_mode`, effective backend flags, and backend availability so slow SDPA fallback is visible.
 
@@ -472,11 +486,11 @@ Alternate scheduler controls are not exposed. Reference-wrapper scheduler names 
 | Choosing Avatar 1.6 | Select `official_v16_int8_sharded` (INT8) or `official_v16_sharded` (BF16) on `(auto)Load LongCat Avatar Model`, and set `model_version` to `avatar-v1.6` on `LongCat Avatar Audio Encode`. The bundled `example_workflows/longcat-avatar1.6.json` sets both and uses the INT8 mode. INT8 is the mode that was run on the observed host; BF16 loading is implemented and was not run there. |
 | LoRA | Leave `lora` at `none`. Avatar 1.6 loads its DMD and OPSD LoRAs from the checkpoint (`loraA`, `loraB`); a LoRA selected in the node is ignored, and the console says so. |
 | LoRA mix | The defaults `lora_mix_steps` 4 and `lora_mix_alpha` 1.0 use DMD for the first four steps and OPSD for the rest. See [Generation Controls](#generation-controls). |
-| Several segments | A mixed run does not use the continuation KV cache, so a continuation recomputes the condition frames at every denoising step instead of reusing a cached copy. Measured with `attention_mode=sdpa`, INT8 weights, and the example workflow's `480p` setting on one NVIDIA RTX PRO 6000 Blackwell GPU, the denoising loop took about 110.8 s for segment 1 and 109.7 s for segment 2 in the two-segment Avatar 1.6 run (cache off), and about 111.0 s and 99.9 s in the two-segment Avatar 1.5 run (cache on). These are two different models, so read them as a note about the cache, not as a speed comparison between versions. They are `sdpa` timings only; no other attention backend was timed. |
+| Several segments | A mixed run does not use the continuation KV cache, so a continuation recomputes the condition frames at every denoising step instead of reusing a cached copy. Measured with `attention_mode=sdpa`, INT8 weights, and the example workflow's `480p` setting on one NVIDIA RTX PRO 6000 Blackwell GPU, the denoising loop took about 110.8 s for segment 1 and 109.7 s for segment 2 in the two-segment Avatar 1.6 run (cache off), and about 111.0 s and 99.9 s in the two-segment Avatar 1.5 run (cache on). These are two different models, so read them as a note about the cache, not as a speed comparison between versions. |
 | `mask_frame_range` | Use 0 with Avatar 1.6, as the example workflow does. |
 | Audio | Set `model_version` to `avatar-v1.6` on the Audio Encode node and encode the audio again after switching models; a mismatch stops the Sampler with an error that names the fix. |
 | Memory | A LongCat run may unload resident ComfyUI models to make room for itself; they reload when they are used again. |
-| Attention backend | The example workflows save `sageattn`. On the observed host, runs used `sdpa`, and generation with `sageattn` was not verified there. |
+| Attention backend | The example workflows save `sageattn`. The observed runs used `sdpa` and `comfy_kitchen_int8`. See [Validated Compatibility](#validated-compatibility) for the tested scope. |
 
 ## Troubleshooting Desktop Installation
 

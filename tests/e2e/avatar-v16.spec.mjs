@@ -288,6 +288,62 @@ test.describe("Avatar 1.6 browser contract", () => {
     await capture(page, testInfo, "v15-on-new-schema");
   });
 
+  test("selects and round-trips comfy-kitchen INT8 attention", async ({ page }, testInfo) => {
+    for (const workflow of [workflow15, workflow16]) {
+      await loadWorkflowPage(page, workflow);
+      const saved = await readState(page);
+      expect(saved.model.saved).toEqual(savedValues(workflow, MODEL));
+      expect(saved.model.prompt.attention_mode).toBe("sageattn");
+    }
+
+    const ck = "comfy_kitchen_int8";
+    const modeOptions = await page.evaluate((type) => {
+      const model = window.app.graph._nodes.find((node) => node.comfyClass === type);
+      const widget = model.widgets.find(({ name }) => name === "attention_mode");
+      return typeof widget.options.values === "function" ? widget.options.values.call(widget) : widget.options.values;
+    }, MODEL);
+    expect(modeOptions).toEqual([
+      "auto", "sdpa", "flash_attn_2", "flash_attn_3", "xformers", "sageattn", "sageattn_3", ck,
+    ]);
+
+    await focusModelNode(page);
+    await page.waitForFunction((type) => {
+      const model = window.app.graph._nodes.find((node) => node.comfyClass === type);
+      return Number.isFinite(model?.widgets.find(({ name }) => name === "attention_mode")?.last_y);
+    }, MODEL);
+    const point = await page.evaluate((type) => {
+      const model = window.app.graph._nodes.find((node) => node.comfyClass === type);
+      const widget = model.widgets.find(({ name }) => name === "attention_mode");
+      return window.app.canvasPosToClientPos([model.pos[0] + model.size[0] / 2, model.pos[1] + widget.last_y + 10]);
+    }, MODEL);
+    await page.mouse.click(point[0], point[1]);
+    await page.getByText(ck, { exact: true }).click();
+    const modified = await readState(page);
+    const expected = [...savedValues(workflow16, MODEL)];
+    expected[1] = ck;
+    expect(modified.model.live.attention_mode).toBe(ck);
+    expect(modified.model.saved).toEqual(expected);
+
+    let submitted;
+    await page.route("**/prompt", async (route) => {
+      submitted = route.request().postDataJSON();
+      await route.fulfill({ json: { node_errors: {}, number: 1, prompt_id: "e2e-ck-attention" } });
+    });
+    await page.evaluate(() => window.app.queuePrompt(0));
+    await expect.poll(() => submitted?.prompt[modified.model.id]?.inputs.attention_mode).toBe(ck);
+
+    await page.evaluate(async () => {
+      const serialized = JSON.parse(JSON.stringify(window.app.graph.serialize()));
+      await window.app.loadGraphData(serialized, true, true, null, {
+        deferWarnings: true,
+        silentAssetErrors: true,
+        skipAssetScans: true,
+      });
+    });
+    expect((await readState(page)).model).toEqual(modified.model);
+    await capture(page, testInfo, "comfy-kitchen-int8-round-trip");
+  });
+
   test("Crop Preview on the 1.6 workflow submits only its Core preview sink", async ({ page }) => {
     await loadWorkflowPage(page, workflow16);
     let requestBody;

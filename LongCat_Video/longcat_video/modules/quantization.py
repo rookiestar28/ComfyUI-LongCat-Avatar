@@ -206,7 +206,17 @@ def load_quantized_dit(
 
     # Override with kwargs
     config.update(kwargs)
-    from ...attention_contract import print_attention_diagnostics
+    from ...attention_contract import (
+        ATTENTION_MODE_COMFY_KITCHEN_INT8,
+        apply_attention_mode_to_config,
+        print_attention_diagnostics,
+    )
+
+    if attention_mode == ATTENTION_MODE_COMFY_KITCHEN_INT8:
+        config = apply_attention_mode_to_config(config, attention_mode)
+    else:
+        # Only an explicit Model selection may enable CK, including on the INT8 route.
+        config.pop("enable_ck_int8", None)
 
     print_attention_diagnostics(attention_mode, config)
 
