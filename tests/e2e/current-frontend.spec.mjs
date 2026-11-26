@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +19,12 @@ const workflowLongCatTypes = Object.freeze(
     .filter((type) => type.startsWith("LongCat_Video_"))
     .sort(),
 );
+
+async function attachJson(testInfo, name, value) {
+  const file = testInfo.outputPath(`${name}.json`);
+  await writeFile(file, JSON.stringify(value, null, 2), "utf8");
+  await testInfo.attach(name, { contentType: "application/json", path: file });
+}
 
 async function loadPublicWorkflow(page) {
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -119,7 +126,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
     page.on("pageerror", (error) => runtimeErrors.push(error.message));
     await loadPublicWorkflow(page);
 
-    const state = await page.evaluate(() => {
+    const state = await page.evaluate(async () => {
       const nodes = window.app.graph._nodes;
       const presentTypes = nodes.map((node) => node.comfyClass ?? node.type);
       const serialized = window.app.graph.serialize();
@@ -129,27 +136,47 @@ test.describe("current ComfyUI frontend browser contract", () => {
       const crop = serialized.nodes.find(
         (node) => node.type === "LongCat_Video_SM_AudioCrop",
       );
-      const muxInput = sampler.inputs.find((input) => input.name === "mux_audio");
+      const inputIndex = sampler.inputs.findIndex((input) => input.name === "mux_audio");
+      const muxInput = sampler.inputs[inputIndex];
       const muxLink = serialized.links.find((link) => link[0] === muxInput.link);
+      const prompt = await window.app.graphToPrompt();
       return {
         canvasVisible: Boolean(window.app.canvas?.canvas?.offsetParent),
         presentTypes,
         nodeCount: nodes.length,
+        frontendVersion: prompt.workflow.extra.frontendVersion,
         nativeMux: {
           cropHasLink: crop.outputs[0].links.includes(muxInput.link),
+          inputIndex,
           inputLink: muxInput.link,
+          inputNames: sampler.inputs.map(({ name }) => name),
           link: muxLink,
         },
       };
+    });
+
+    const savedSampler = workflow.nodes.find(({ type }) => type === "LongCat_Video_SM_Sampler");
+    const savedMux = workflow.links.find(([id]) => id === 63);
+    const savedInputNames = savedSampler.inputs.map(({ name }) => name);
+    const { frontendVersion, nativeMuxTargetSlot } = testInfo.project.metadata;
+    await attachJson(testInfo, "mux-slots", {
+      frontendVersion: state.frontendVersion,
+      saved: { inputNames: savedInputNames, inputIndex: savedMux[4], link: savedMux },
+      live: state.nativeMux,
     });
 
     expect(state.canvasVisible).toBe(true);
     expect(state.presentTypes).toEqual(expect.arrayContaining(workflowLongCatTypes));
     expect(state.nodeCount).toBe(workflow.nodes.length);
     expect(workflow.extra.frontendVersion).toBe("1.50.3");
+    expect(state.frontendVersion).toBe(frontendVersion);
+    expect(savedMux).toEqual([63, 42, 0, 2, 4, "AUDIO"]);
+    expect(savedInputNames[4]).toBe("mux_audio");
     expect(state.nativeMux.cropHasLink).toBe(true);
     expect(state.nativeMux.inputLink).toBe(63);
-    expect(state.nativeMux.link).toEqual([63, 42, 0, 2, 4, "AUDIO"]);
+    expect(state.nativeMux.inputIndex).toBe(nativeMuxTargetSlot);
+    expect(state.nativeMux.link[4]).toBe(state.nativeMux.inputIndex);
+    expect(state.nativeMux.link).toEqual([63, 42, 0, 2, nativeMuxTargetSlot, "AUDIO"]);
     expect(runtimeErrors.filter((message) => /LongCat/iu.test(message))).toEqual([]);
 
     const screenshotPath = testInfo.outputPath(`${testInfo.project.name}-workflow.png`);
@@ -464,8 +491,13 @@ test.describe("current ComfyUI frontend browser contract", () => {
     await expect(page.locator(".longcat-model-selector__label")).toHaveText("Official INT8");
   });
 
-  test("migrates legacy selector values without shifting backend widgets", async ({ page }) => {
+  test("migrates legacy selector values without shifting backend widgets", async ({ page }, testInfo) => {
     await loadPublicWorkflow(page);
+    const namedValuesRestore = await page.evaluate(() =>
+      window.app.ui.settings.getSettingValue("Comfy.Workflow.NamedValuesRestore"),
+    );
+    await attachJson(testInfo, "named-restore", { namedValuesRestore });
+    expect(namedValuesRestore).toBe(testInfo.project.metadata.namedValuesRestore);
     const migration = await page.evaluate(async (workflowData) => {
       const load = async (values, namedValues) => {
         const legacy = structuredClone(workflowData);
@@ -805,10 +837,15 @@ test.describe("current ComfyUI frontend browser contract", () => {
     });
     expect(rejectedBody.prompt[at2v.id].inputs).not.toHaveProperty("image");
     await expect(page.getByTestId("error-overlay")).toBeVisible();
-    await expect(page.getByTestId("error-overlay-messages")).toContainText(
-      "Resolve them before running the workflow.",
+    await expect(page.getByTestId("error-overlay-messages")).toHaveText(
+      "LongCat Avatar Sampler rejected the value for stage_1.",
     );
-    await page.getByTestId("error-overlay-see-errors").click();
+    const viewDetails = page.getByTestId("error-overlay-see-errors");
+    await expect(viewDetails).toHaveAccessibleName("View details");
+    await viewDetails.click();
+    const issuesTab = page.getByTestId("panel-tab-errors");
+    await expect(issuesTab).toBeVisible();
+    await expect(issuesTab).toHaveText("Issues");
     await expect(page.getByText("A node rejected one or more input values.", { exact: true })).toBeVisible();
     await expect(
       page.getByRole("button", { name: "LongCat Avatar Sampler - stage_1", exact: true }),
@@ -1433,7 +1470,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
     });
   });
 
-  test("converts a LongCat node to a subgraph and exposes widget promotion", async ({ page }) => {
+  test("converts a LongCat node to a subgraph and exposes widget promotion", async ({ page }, testInfo) => {
     await loadPublicWorkflow(page);
     const conversion = await page.evaluate(() => {
       const modelNode = window.app.graph._nodes.find(
@@ -1468,11 +1505,53 @@ test.describe("current ComfyUI frontend browser contract", () => {
     await expect(widgetLabel).toBeVisible();
     const widgetItem = widgetLabel.locator("xpath=ancestor::*[contains(@class, 'widget-item')]");
     await widgetItem.getByTestId("widget-actions-menu-button").click();
-    await page.getByRole("button", { name: "Show input" }).click();
+    const widgetActions = page.getByRole("menu");
+    await expect(widgetActions).toBeVisible();
+    await attachJson(testInfo, "widget-actions", await widgetActions.getByRole("menuitem").allTextContents());
+    await page.keyboard.press("Escape");
+    await expect(widgetActions).toBeHidden();
+
+    await page.evaluate(async ({ hostId, innerId }) => {
+      const { canvas, graph, ui } = window.app;
+      await ui.settings.setSettingValueAsync("Comfy.VueNodes.Enabled", true);
+      const host = graph.rootGraph._nodes.find((node) => String(node.id) === hostId);
+      const inner = host.subgraph.nodes.find((node) => String(node.id) === innerId);
+      canvas.openSubgraph(host.subgraph, host);
+      canvas.selectNode(inner);
+      canvas.animateToBounds(inner.boundingRect);
+    }, conversion);
+    await expect.poll(() => page.evaluate(() => window.LiteGraph.vueNodesMode)).toBe(true);
+    const innerWidget = page.locator(`[data-node-id="${conversion.innerId}"]`)
+      .getByLabel("attention_mode", { exact: true });
+    await innerWidget.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Promote Widget: attention_mode", exact: true }).click();
 
     const promotion = await page.evaluate(async ({ hostId, innerId, subgraphId }) => {
+      const readPromotion = (root) => {
+        const host = root._nodes.find(({ id }) => String(id) === hostId);
+        const { subgraph } = host;
+        const promotedInput = host.inputs.find(({ name }) => name === "attention_mode");
+        const slot = promotedInput?._subgraphSlot;
+        return {
+          rootId: root.id,
+          inputs: host.inputs.map(({ name, widgetId }) => ({ name, widgetId })),
+          association: {
+            slotName: slot?.name,
+            ownsSlot: subgraph.inputNode.slots.includes(slot),
+            links: (slot?.linkIds ?? []).map((id) => {
+              const link = subgraph.getLink(id);
+              const { inputNode, input } = link.resolve(subgraph);
+              return {
+                id: link.id,
+                targetNodeId: String(inputNode?.id),
+                targetSlot: link.target_slot,
+                widgetName: input && inputNode.getWidgetFromSlot(input)?.name,
+              };
+            }),
+          },
+        };
+      };
       const root = window.app.graph.rootGraph;
-      const hostNode = root._nodes.find((node) => String(node.id) === hostId);
       const serialized = root.serialize();
       const definition = serialized.definitions?.subgraphs?.find(
         ({ id }) => String(id) === subgraphId,
@@ -1480,33 +1559,37 @@ test.describe("current ComfyUI frontend browser contract", () => {
       const serializedInnerModel = definition?.nodes?.find(
         ({ id }) => String(id) === innerId,
       );
-      const beforeReload = {
-        inputs: hostNode.inputs.map(({ name, widgetId }) => ({ name, widgetId })),
-        serialized,
-      };
+      const beforeReload = readPromotion(root);
+      window.app.canvas.setGraph(root);
       await window.app.loadGraphData(serialized, true, true, null, {
         deferWarnings: true,
         silentAssetErrors: true,
         skipAssetScans: true,
       });
-      const reloadedHost = window.app.graph._nodes.find(
-        (node) => String(node.id) === hostId,
-      );
       return {
-        beforeInputs: beforeReload.inputs,
+        beforeReload,
         innerNamedValues: serializedInnerModel?.widgets_values_named,
         innerWorkflowValues: serializedInnerModel?.widgets_values,
-        reloadedInputs: reloadedHost.inputs.map(({ name, widgetId }) => ({ name, widgetId })),
+        afterReload: readPromotion(window.app.graph.rootGraph),
         hasSubgraphDefinition: (serialized.definitions?.subgraphs?.length ?? 0) > 0,
       };
     }, conversion);
+    const { beforeReload, afterReload } = promotion;
+    const { frontendVersion } = testInfo.project.metadata;
+    await attachJson(testInfo, "promoted-reload", {
+      frontendVersion,
+      hostId: conversion.hostId,
+      innerId: conversion.innerId,
+      beforeReload,
+      afterReload,
+    });
     expect(promotion.hasSubgraphDefinition).toBe(true);
-    expect(promotion.beforeInputs).toEqual(
+    expect(beforeReload.inputs).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "attention_mode" }),
       ]),
     );
-    expect(promotion.beforeInputs).not.toEqual(
+    expect(beforeReload.inputs).not.toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "longcat_inference_weight_mode_selector" }),
       ]),
@@ -1515,6 +1598,30 @@ test.describe("current ComfyUI frontend browser contract", () => {
     expect(promotion.innerNamedValues ?? {}).not.toHaveProperty(
       "longcat_inference_weight_mode_selector",
     );
-    expect(promotion.reloadedInputs).toEqual(promotion.beforeInputs);
+    expect(beforeReload.association).toEqual({
+      slotName: "attention_mode",
+      ownsSlot: true,
+      links: [{
+        id: expect.any(Number),
+        targetNodeId: conversion.innerId,
+        targetSlot: expect.any(Number),
+        widgetName: "attention_mode",
+      }],
+    });
+    expect(afterReload.association).toEqual(beforeReload.association);
+    if (frontendVersion === "1.61.8") {
+      expect(afterReload.inputs.map(({ name }) => name)).toEqual(
+        beforeReload.inputs.map(({ name }) => name),
+      );
+      for (const { rootId, inputs } of [beforeReload, afterReload]) {
+        expect(rootId).toMatch(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu);
+        expect(rootId).not.toBe("00000000-0000-0000-0000-000000000000");
+        for (const { name, widgetId } of inputs) {
+          expect(widgetId).toBe(`${rootId}:${conversion.hostId}:${name}`);
+        }
+      }
+    } else {
+      expect(afterReload.inputs).toEqual(beforeReload.inputs);
+    }
   });
 });

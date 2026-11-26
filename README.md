@@ -15,6 +15,14 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
+<summary><strong>Example workflows in current ComfyUI</strong></summary>
+
+- Checked both Avatar example workflows in Chromium with ComfyUI Core 0.46.0, including saved widget values and the inputs passed to the queue.
+
+</details>
+
+<details>
+
 <summary><strong>ComfyUI compatibility checks</strong></summary>
 
 - Updated the node and example workflow checks for ComfyUI Core 0.46.0 and its bundled frontend.
@@ -84,7 +92,7 @@ On 2026-11-27, a Windows CPU host running Core 0.46.0 with its bundled Frontend 
 
 Windows dependency/startup cells passed on Python 3.12.13 and Python 3.13.9. CUDA validation was limited to startup, node registration, and a tiny allocation on the tested host; it did not load a LongCat checkpoint or measure generation. Optional FlashAttention, xFormers, and SageAttention installations remain host-specific and were not added to the default dependency set.
 
-The Avatar 1.6 example workflow and the new controls were also checked in that same browser harness (Core 0.31.0, with Frontend 1.48.7 and 1.50.3). The workflow loads with all its LongCat nodes, its saved widget values and the new inputs reach the queued prompt, both Avatar 1.6 selector cards can be selected, and the Avatar 1.5 workflow still loads with its saved values. This is a browser and schema check, not a generation claim.
+On 2026-11-27, Chromium checks on Windows used Core 0.46.0 with Frontend 1.59.10 and 1.61.8. Both Avatar example workflows loaded with their LongCat nodes and saved values. The checks covered the Avatar 1.6 model choices, LoRA mix controls, audio model version, and the inputs passed to the queue. They ran on CPU with prompt submission intercepted before inference.
 
 Generation was observed separately, on a different host, on 2026-11-26: Windows, ComfyUI Core 0.46.0 (frontend package 1.59.11, as the server reported it), Python 3.12.12, PyTorch 2.9.1+cu130, and one NVIDIA RTX PRO 6000 Blackwell Workstation Edition GPU. The checkpoint files were present on the host beforehand, so these runs do not cover the node's automatic download. The bundled example workflows were run with only these changes: the input image and audio, the audio crop length, the debug-mode switch, `attention_mode=sdpa`, and, for Avatar 1.5, the INT8 weight mode:
 

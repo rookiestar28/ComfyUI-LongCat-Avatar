@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const supportDirectory = path.dirname(fileURLToPath(import.meta.url));
 export const repoRoot = path.resolve(supportDirectory, "..", "..", "..");
+export const coreVersion = "0.46.0";
 
 function configuredPath(environmentName, relativeDefault) {
   return path.resolve(process.env[environmentName] ?? path.join(repoRoot, relativeDefault));
@@ -13,43 +14,47 @@ function configuredPath(environmentName, relativeDefault) {
 
 export const coreRoot = configuredPath(
   "COMFY_E2E_CORE_ROOT",
-  ".tmp/lca101-current-core/core",
+  ".tmp/e2e-hosts/core",
 );
 export const pythonExecutable = configuredPath(
   "COMFY_E2E_PYTHON",
-  ".tmp/lca101-current-core/host-venv/Scripts/python.exe",
+  ".tmp/e2e-hosts/host-venv/Scripts/python.exe",
 );
 export const runtimeRoot = configuredPath(
   "COMFY_E2E_RUNTIME_ROOT",
-  ".tmp/lca104-runtime",
+  ".tmp/browser-runtime",
 );
 
 export const hostProjects = Object.freeze([
   Object.freeze({
-    name: "frontend-1.48.7",
-    frontendVersion: "1.48.7",
+    name: "frontend-1.59.10",
+    frontendVersion: "1.59.10",
+    capabilityTier: "baseline",
+    namedValuesRestore: false,
+    nativeMuxTargetSlot: 4,
     frontendRoot: configuredPath(
-      "COMFY_E2E_FRONTEND_148_ROOT",
-      ".tmp/lca104-hosts/frontend-1.48.7",
+      "COMFY_E2E_FRONTEND_159_ROOT",
+      ".tmp/e2e-hosts/frontend-1.59.10",
     ),
     port: 8214,
   }),
   Object.freeze({
-    name: "frontend-1.50.3",
-    frontendVersion: "1.50.3",
+    name: "frontend-1.61.8",
+    frontendVersion: "1.61.8",
+    capabilityTier: "current",
+    namedValuesRestore: true,
+    nativeMuxTargetSlot: 16,
     frontendRoot: configuredPath(
-      "COMFY_E2E_FRONTEND_150_ROOT",
-      ".tmp/lca104-hosts/frontend-1.50.3",
+      "COMFY_E2E_FRONTEND_161_ROOT",
+      ".tmp/e2e-hosts/frontend-1.61.8",
     ),
     port: 8216,
   }),
 ]);
 
-const normalized = (value) => path.resolve(value).toLocaleLowerCase("en-US");
-
 function isWithin(parent, candidate) {
-  const relative = path.relative(normalized(parent), normalized(candidate));
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  const relative = path.relative(parent, candidate);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 function requireExistingPath(label, candidate) {
@@ -60,11 +65,43 @@ function requireExistingPath(label, candidate) {
   }
 }
 
-function rejectReferencePath(label, candidate) {
-  const referenceRoot = path.join(repoRoot, "reference");
-  if (isWithin(referenceRoot, candidate)) {
-    throw new Error(`${label} must not point into the untrusted reference tree.`);
+function referenceDirectories() {
+  const sharedGit = spawnSync(
+    "git", ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { cwd: repoRoot, encoding: "utf8", shell: false },
+  );
+  if (sharedGit.status !== 0 || !sharedGit.stdout.trim()) {
+    throw new Error("Unable to resolve the shared workspace for E2E path checks.");
   }
+  const sharedRoot = path.dirname(realpathSync(sharedGit.stdout.trim()));
+  return [path.join(repoRoot, "reference"), path.join(sharedRoot, "reference")];
+}
+
+function rejectReferencePath(label, candidate, referenceRoots) {
+  const resolved = realpathSync(candidate);
+  for (const referenceRoot of referenceRoots) {
+    const resolvedReference = existsSync(referenceRoot) ? realpathSync(referenceRoot) : referenceRoot;
+    if (isWithin(referenceRoot, candidate) || isWithin(resolvedReference, resolved)) {
+      throw new Error(`${label} must not point into the untrusted reference tree.`);
+    }
+  }
+}
+
+function verifyRuntimeRoot() {
+  const tmpRoot = path.join(repoRoot, ".tmp");
+  const message = "COMFY_E2E_RUNTIME_ROOT must remain under this repository's .tmp directory.";
+  if (!isWithin(tmpRoot, runtimeRoot) || !path.relative(tmpRoot, runtimeRoot)) {
+    throw new Error(message);
+  }
+  let ancestor = runtimeRoot;
+  while (!existsSync(ancestor)) {
+    ancestor = path.dirname(ancestor);
+  }
+  const realTmpRoot = path.join(realpathSync(repoRoot), ".tmp");
+  if (path.relative(repoRoot, ancestor) && !isWithin(realTmpRoot, realpathSync(ancestor))) {
+    throw new Error(message);
+  }
+  verifyIgnored(runtimeRoot);
 }
 
 function verifyFrontendMarker(frontendRoot, frontendVersion) {
@@ -116,23 +153,21 @@ export async function validateEnvironment({ checkPorts = true } = {}) {
     );
   }
 
+  const referenceRoots = referenceDirectories();
   for (const [label, candidate] of [
     ["Core root", coreRoot],
     ["Host Python", pythonExecutable],
     ...hostProjects.map((project) => [`Frontend ${project.frontendVersion}`, project.frontendRoot]),
   ]) {
     requireExistingPath(label, candidate);
-    rejectReferencePath(label, candidate);
+    rejectReferencePath(label, candidate, referenceRoots);
   }
 
-  if (!isWithin(path.join(repoRoot, ".tmp"), runtimeRoot)) {
-    throw new Error("COMFY_E2E_RUNTIME_ROOT must remain under this repository's .tmp directory.");
-  }
-  verifyIgnored(runtimeRoot);
+  verifyRuntimeRoot();
 
   const versionFile = readFileSync(path.join(coreRoot, "comfyui_version.py"), "utf8");
-  if (!versionFile.includes('__version__ = "0.31.0"')) {
-    throw new Error("The E2E Core export must be exact ComfyUI 0.31.0.");
+  if (!versionFile.split(/\r?\n/u).includes(`__version__ = "${coreVersion}"`)) {
+    throw new Error(`The E2E Core export must be exact ComfyUI ${coreVersion}.`);
   }
 
   for (const project of hostProjects) {
@@ -143,5 +178,5 @@ export async function validateEnvironment({ checkPorts = true } = {}) {
     await Promise.all(hostProjects.map(({ port }) => assertPortAvailable(port)));
   }
 
-  return { coreRoot, hostProjects, pythonExecutable, repoRoot, runtimeRoot };
+  return { coreRoot, coreVersion, hostProjects, pythonExecutable, repoRoot, runtimeRoot };
 }

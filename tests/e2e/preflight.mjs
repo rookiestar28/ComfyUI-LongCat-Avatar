@@ -6,7 +6,7 @@ try {
     .map(({ frontendVersion }) => frontendVersion)
     .join(", ");
   console.log(
-    `E2E preflight passed: Node ${process.versions.node}, Core 0.31.0, Frontend ${versions}.`,
+    `E2E preflight passed: Node ${process.versions.node}, Core ${environment.coreVersion}, Frontend ${versions}.`,
   );
 } catch (error) {
   console.error(`E2E preflight failed: ${error instanceof Error ? error.message : error}`);

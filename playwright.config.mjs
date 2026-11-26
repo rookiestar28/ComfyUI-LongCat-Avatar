@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
+import { hostProjects } from "./tests/e2e/support/host-config.mjs";
+
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: "**/*.spec.mjs",
@@ -23,26 +25,9 @@ export default defineConfig({
     screenshot: "only-on-failure",
     video: "off",
   },
-  projects: [
-    {
-      name: "frontend-1.48.7",
-      use: {
-        baseURL: "http://127.0.0.1:8214",
-      },
-      metadata: {
-        frontendVersion: "1.48.7",
-        capabilityTier: "baseline",
-      },
-    },
-    {
-      name: "frontend-1.50.3",
-      use: {
-        baseURL: "http://127.0.0.1:8216",
-      },
-      metadata: {
-        frontendVersion: "1.50.3",
-        capabilityTier: "current",
-      },
-    },
-  ],
+  projects: hostProjects.map(({ capabilityTier, frontendVersion, name, namedValuesRestore, nativeMuxTargetSlot, port }) => ({
+    name,
+    use: { baseURL: `http://127.0.0.1:${port}` },
+    metadata: { capabilityTier, frontendVersion, namedValuesRestore, nativeMuxTargetSlot },
+  })),
 });

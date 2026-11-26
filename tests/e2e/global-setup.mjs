@@ -1,10 +1,10 @@
 import {
   closeSync,
   copyFileSync,
-  existsSync,
+  mkdtempSync,
   mkdirSync,
   openSync,
-  rmSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import net from "node:net";
@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 
 import {
   coreRoot,
+  coreVersion,
   hostProjects,
   pythonExecutable,
   repoRoot,
@@ -37,17 +38,6 @@ const requiredLongCatNodes = Object.freeze([
 function isWithin(parent, candidate) {
   const relative = path.relative(path.resolve(parent), path.resolve(candidate));
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
-function resetRuntimeRoot() {
-  const tmpRoot = path.join(repoRoot, ".tmp");
-  if (!isWithin(tmpRoot, runtimeRoot) || path.resolve(runtimeRoot) === path.resolve(tmpRoot)) {
-    throw new Error("Refusing to reset an unsafe E2E runtime path.");
-  }
-  if (existsSync(runtimeRoot)) {
-    rmSync(runtimeRoot, { recursive: true, force: false });
-  }
-  mkdirSync(runtimeRoot, { recursive: true });
 }
 
 function trackedPluginFiles() {
@@ -85,7 +75,7 @@ function copyPlugin(targetRoot) {
   for (const relativeFile of trackedPluginFiles()) {
     const source = path.join(repoRoot, relativeFile);
     const destination = path.join(targetRoot, relativeFile);
-    if (!isWithin(repoRoot, source) || !isWithin(targetRoot, destination)) {
+    if (!isWithin(realpathSync(repoRoot), realpathSync(source)) || !isWithin(targetRoot, destination)) {
       throw new Error("Unsafe plugin-copy path detected.");
     }
     mkdirSync(path.dirname(destination), { recursive: true });
@@ -93,15 +83,41 @@ function copyPlugin(targetRoot) {
   }
 }
 
-async function waitForHost(project, processHandle) {
+async function windowsProcess(action, host) {
+  await execFileAsync(
+    "powershell.exe",
+    [
+      "-NoProfile", "-NonInteractive", "-File",
+      path.join(repoRoot, "tests", "e2e", "support", "host-process.ps1"),
+      "-Action", action,
+      "-LauncherId", String(host.process.pid),
+      "-HarnessId", String(process.pid),
+      "-LaunchAfter", host.launchAfter,
+      "-PythonPath", pythonExecutable,
+      "-MainPath", path.join(coreRoot, "main.py"),
+      "-ProfileRoot", host.profileRoot,
+      "-Port", String(host.project.port),
+    ],
+    { windowsHide: true },
+  );
+}
+
+async function waitForHost(host) {
+  const { project, process: processHandle } = host;
   const deadline = Date.now() + 90_000;
   const baseURL = `http://127.0.0.1:${project.port}`;
   let lastReason = "host did not respond";
   while (Date.now() < deadline) {
+    if (host.launchError) {
+      throw host.launchError;
+    }
     if (processHandle.exitCode !== null) {
       throw new Error(`${project.name} host exited early with code ${processHandle.exitCode}.`);
     }
-    try {
+    if (!(await portIsClosed(project.port))) {
+      if (process.platform === "win32") {
+        await windowsProcess("AssertListener", host);
+      }
       const [statsResponse, objectInfoResponse] = await Promise.all([
         fetch(`${baseURL}/system_stats`),
         fetch(`${baseURL}/object_info`),
@@ -109,6 +125,11 @@ async function waitForHost(project, processHandle) {
       if (!statsResponse.ok || !objectInfoResponse.ok) {
         lastReason = `HTTP ${statsResponse.status}/${objectInfoResponse.status}`;
       } else {
+        const stats = await statsResponse.json();
+        if (stats.system?.comfyui_version !== coreVersion ||
+            !stats.devices?.length || stats.devices.some(({ type }) => type !== "cpu")) {
+          throw new Error(`${project.name} did not report the exact CPU Core ${coreVersion}.`);
+        }
         const objectInfo = await objectInfoResponse.json();
         const missing = requiredLongCatNodes.filter((name) => !(name in objectInfo));
         if (missing.length > 0) {
@@ -116,8 +137,6 @@ async function waitForHost(project, processHandle) {
         }
         return;
       }
-    } catch (error) {
-      lastReason = error instanceof Error ? error.message : String(error);
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
@@ -142,13 +161,11 @@ function portIsClosed(port) {
 }
 
 async function stopHost(host) {
-  if (host.process.exitCode === null) {
+  if (process.platform === "win32" && host.process.pid) {
+    await windowsProcess("Stop", host);
+  } else if (host.process.pid && host.process.exitCode === null) {
     host.process.kill();
     await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
-  if (!(await portIsClosed(host.project.port)) && process.platform === "win32") {
-    // IMPORTANT: taskkill is restricted to the exact PID spawned by this harness.
-    await execFileAsync("taskkill", ["/PID", String(host.process.pid), "/T", "/F"]);
   }
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline && !(await portIsClosed(host.project.port))) {
@@ -159,8 +176,8 @@ async function stopHost(host) {
   }
 }
 
-function startHost(project) {
-  const profileRoot = path.join(runtimeRoot, project.name);
+function startHost(runRoot, project) {
+  const profileRoot = path.join(runRoot, project.name);
   const pluginRoot = path.join(profileRoot, "custom_nodes", "ComfyUI-LongCat-Avatar");
   for (const directory of ["user", "input", "output", "temp", "models", "cache"]) {
     mkdirSync(path.join(profileRoot, directory), { recursive: true });
@@ -168,11 +185,10 @@ function startHost(project) {
   mkdirSync(path.join(profileRoot, "user", "default"), { recursive: true });
   copyPlugin(pluginRoot);
 
-  const stdoutPath = path.join(profileRoot, "server.stdout.log");
-  const stderrPath = path.join(profileRoot, "server.stderr.log");
-  const stdout = openSync(stdoutPath, "w");
-  const stderr = openSync(stderrPath, "w");
+  const stdout = openSync(path.join(profileRoot, "server.stdout.log"), "wx");
+  const stderr = openSync(path.join(profileRoot, "server.stderr.log"), "wx");
   const args = [
+    "-B",
     path.join(coreRoot, "main.py"),
     "--listen",
     "127.0.0.1",
@@ -180,7 +196,11 @@ function startHost(project) {
     String(project.port),
     "--cpu",
     "--disable-auto-launch",
-    "--disable-api-nodes",
+    "--offline",
+    "--disable-assets",
+    "--disable-all-custom-nodes",
+    "--whitelist-custom-nodes",
+    "ComfyUI-LongCat-Avatar",
     "--database-url",
     "sqlite:///:memory:",
     "--front-end-root",
@@ -196,43 +216,61 @@ function startHost(project) {
     "--temp-directory",
     path.join(profileRoot, "temp"),
   ];
-  const processHandle = spawn(pythonExecutable, args, {
-    cwd: coreRoot,
-    detached: false,
-    env: {
-      ...process.env,
-      HF_DATASETS_OFFLINE: "1",
-      HF_HOME: path.join(profileRoot, "cache", "huggingface"),
-      HF_HUB_OFFLINE: "1",
-      PYTHONNOUSERSITE: "1",
-      TEMP: path.join(profileRoot, "temp"),
-      TMP: path.join(profileRoot, "temp"),
-      TRANSFORMERS_OFFLINE: "1",
-    },
-    shell: false,
-    stdio: ["ignore", stdout, stderr],
-    windowsHide: true,
-  });
-  closeSync(stdout);
-  closeSync(stderr);
-  return { process: processHandle, project, stderrPath, stdoutPath };
+  // Windows process creation timestamps use 100 ns ticks since January 1601.
+  const launchAfter = String(BigInt(Date.now()) * 10_000n + 116_444_736_000_000_000n);
+  try {
+    const processHandle = spawn(pythonExecutable, args, {
+      cwd: coreRoot,
+      detached: false,
+      env: {
+        ...process.env,
+        HF_DATASETS_OFFLINE: "1",
+        HF_HOME: path.join(profileRoot, "cache", "huggingface"),
+        HF_HUB_OFFLINE: "1",
+        PYTHONDONTWRITEBYTECODE: "1",
+        PYTHONNOUSERSITE: "1",
+        TRANSFORMERS_OFFLINE: "1",
+      },
+      shell: false,
+      stdio: ["ignore", stdout, stderr],
+      windowsHide: true,
+    });
+    const host = { launchAfter, process: processHandle, profileRoot, project };
+    processHandle.once("error", (error) => { host.launchError = error; });
+    return host;
+  } finally {
+    closeSync(stdout);
+    closeSync(stderr);
+  }
+}
+
+async function stopHosts(hosts) {
+  const results = await Promise.allSettled(hosts.map(stopHost));
+  return results.filter(({ status }) => status === "rejected").map(({ reason }) => reason);
 }
 
 export default async function globalSetup() {
   await validateEnvironment();
-  resetRuntimeRoot();
+  mkdirSync(runtimeRoot, { recursive: true });
+  const runRoot = mkdtempSync(path.join(runtimeRoot, "run-"));
   const hosts = [];
   try {
     for (const project of hostProjects) {
-      const host = startHost(project);
+      if (!(await portIsClosed(project.port))) {
+        throw new Error(`${project.name} port ${project.port} is occupied.`);
+      }
+      const host = startHost(runRoot, project);
       hosts.push(host);
-      await waitForHost(project, host.process);
+      if (process.platform === "win32" && host.process.pid) {
+        await windowsProcess("Capture", host);
+      }
+      await waitForHost(host);
     }
     writeFileSync(
-      path.join(runtimeRoot, "host-manifest.json"),
+      path.join(runRoot, "host-manifest.json"),
       `${JSON.stringify(
         {
-          coreVersion: "0.31.0",
+          coreVersion,
           hosts: hostProjects.map(({ frontendVersion, name, port }) => ({
             frontendVersion,
             name,
@@ -245,15 +283,18 @@ export default async function globalSetup() {
       "utf8",
     );
   } catch (error) {
-    await Promise.allSettled(hosts.map(stopHost));
+    const cleanupFailures = await stopHosts(hosts);
+    if (cleanupFailures.length > 0) {
+      const causes = [error, ...cleanupFailures];
+      throw new AggregateError(causes, `E2E startup and host cleanup failed:\n${causes.join("\n")}`);
+    }
     throw error;
   }
 
   return async () => {
-    const results = await Promise.allSettled(hosts.map(stopHost));
-    const failures = results.filter(({ status }) => status === "rejected");
+    const failures = await stopHosts(hosts);
     if (failures.length > 0) {
-      throw new Error(`Failed to cleanly stop ${failures.length} E2E host process(es).`);
+      throw new AggregateError(failures, `Failed to cleanly stop E2E hosts:\n${failures.join("\n")}`);
     }
   };
 }
