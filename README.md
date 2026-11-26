@@ -15,6 +15,14 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
+<summary><strong>Model weight selector</strong></summary>
+
+- The Model node's weight menu expands to show all five options when opened at the tested node size.
+
+</details>
+
+<details>
+
 <summary><strong>Avatar 1.6 support and prebuilt INT8 attention in 0.5.0</strong></summary>
 
 - Added Avatar 1.6 as a second supported model version. The model node has two new weight modes, `official_v16_sharded` and `official_v16_int8_sharded`, with selector cards, a pinned and bounded automatic download of the official Avatar 1.6 checkpoint, and the official DMD and OPSD LoRA pair loaded automatically from the checkpoint, so no separate LoRA file is needed. Existing Avatar 1.5 workflows and their saved values keep working unchanged.

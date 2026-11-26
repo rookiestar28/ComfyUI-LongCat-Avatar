@@ -167,6 +167,9 @@ const CSS = `
   overflow-x: hidden;
   overflow-y: auto;
 }
+.longcat-model-dropdown--weight-modes {
+  max-height: none;
+}
 .longcat-model-dropdown::before {
   content: "";
   position: absolute;
@@ -414,7 +417,7 @@ function showDropdown(node, widget, root, label, icon, path) {
   closeDropdown();
   const values = getWidgetValues(widget);
   const dropdown = document.createElement("div");
-  dropdown.className = "longcat-model-dropdown longcat-model-selector";
+  dropdown.className = "longcat-model-dropdown longcat-model-dropdown--weight-modes longcat-model-selector";
   dropdown.setAttribute("role", "listbox");
 
   const header = document.createElement("div");

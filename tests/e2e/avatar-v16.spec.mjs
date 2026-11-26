@@ -165,42 +165,73 @@ test.describe("Avatar 1.6 browser contract", () => {
   test("offers the two 1.6 model cards and writes their modes to the workflow and the prompt", async ({
     page,
   }, testInfo) => {
+    const modes = [
+      ["Single Safetensors", "single_file_safetensors", "Converted DiT file", "LOCAL"],
+      ["Official Sharded", "official_sharded", "Avatar 1.5 BF16 sharded DiT", "AUTO"],
+      ["Official INT8", "official_int8_sharded", "Avatar 1.5 INT8 sharded DiT", "LOW VRAM"],
+      ["Official 1.6", "official_v16_sharded", "Avatar 1.6 BF16 sharded DiT", "AUTO"],
+      ["Official 1.6 INT8", "official_v16_int8_sharded", "Avatar 1.6 INT8 sharded DiT", "LOW VRAM"],
+    ];
     await loadWorkflowPage(page, workflow16);
     await focusModelNode(page);
     const selector = page.locator(".longcat-model-selector").first();
     const display = selector.locator(".longcat-model-selector__display");
     const label = selector.locator(".longcat-model-selector__label");
+    const listbox = selector.getByRole("listbox");
+    const original = savedValues(workflow16, MODEL);
     await expect(label).toHaveText("Official 1.6 INT8");
 
     await display.click();
-    await expect(selector.getByRole("listbox")).toBeVisible();
-    await expect(selector.locator(".longcat-model-dropdown__title")).toHaveText([
-      "Single Safetensors",
-      "Official Sharded",
-      "Official INT8",
-      "Official 1.6",
-      "Official 1.6 INT8",
-    ]);
-    await expect(modelCard(page, selector, "Official 1.6")).toHaveCount(1);
-    await expect(modelCard(page, selector, "Official 1.6 INT8")).toHaveCount(1);
+    await expect(listbox).toBeVisible();
+    await expect(listbox.locator(".longcat-model-dropdown__title")).toHaveText(modes.map(([title]) => title));
+    await expect(listbox.locator(".longcat-model-dropdown__detail")).toHaveText(modes.map((mode) => mode[2]));
+    await expect(listbox.locator(".longcat-model-dropdown__badge")).toHaveText(modes.map((mode) => mode[3]));
+    await expect(listbox.locator(".longcat-model-dropdown__item--active .longcat-model-dropdown__title"))
+      .toHaveText("Official 1.6 INT8");
     await capture(page, testInfo, "v16-model-cards");
 
-    await modelCard(page, selector, "Official 1.6").click();
-    await expect(label).toHaveText("Official 1.6");
-    let state = await readState(page);
-    expect(state.model.live.inference_weight_mode).toBe("official_v16_sharded");
-    expect(state.model.saved[0]).toBe("official_v16_sharded");
-    expect(state.model.prompt.inference_weight_mode).toBe("official_v16_sharded");
-    // Choosing a card changes the source widget only: the other Model values keep their positions.
-    expect(state.model.saved.slice(1)).toEqual(savedValues(workflow16, MODEL).slice(1));
+    const geometry = await listbox.evaluate((list) => {
+      const bounds = list.getBoundingClientRect();
+      const scaleX = bounds.width / list.offsetWidth;
+      const scaleY = bounds.height / list.offsetHeight;
+      const left = bounds.left + list.clientLeft * scaleX;
+      const top = bounds.top + list.clientTop * scaleY;
+      const right = left + list.clientWidth * scaleX;
+      const bottom = top + list.clientHeight * scaleY;
+      const tolerance = 1;
+      const clipped = [...list.querySelectorAll(".longcat-model-dropdown__item")].filter((card) => {
+        const box = card.getBoundingClientRect();
+        return box.left < Math.max(left, 0) - tolerance
+          || box.top < Math.max(top, 0) - tolerance
+          || box.right > Math.min(right, window.innerWidth) + tolerance
+          || box.bottom > Math.min(bottom, window.innerHeight) + tolerance;
+      });
+      return {
+        scrollTop: list.scrollTop,
+        scrollHeight: list.scrollHeight,
+        clientHeight: list.clientHeight,
+        overflow: list.scrollHeight > list.clientHeight + tolerance,
+        clipped: clipped.map((card) => card.querySelector(".longcat-model-dropdown__title").textContent),
+      };
+    });
+    expect(geometry, `All five model cards fit before any scrolling: ${JSON.stringify(geometry)}`).toMatchObject({
+      scrollTop: 0,
+      overflow: false,
+      clipped: [],
+    });
 
-    await display.click();
-    await modelCard(page, selector, "Official 1.6 INT8").click();
-    await expect(label).toHaveText("Official 1.6 INT8");
-    state = await readState(page);
-    expect(state.model.live.inference_weight_mode).toBe("official_v16_int8_sharded");
-    expect(state.model.saved).toEqual(savedValues(workflow16, MODEL));
-    expect(state.model.prompt.inference_weight_mode).toBe("official_v16_int8_sharded");
+    for (const [index, [title, value]] of modes.entries()) {
+      if (index > 0) await display.click();
+      const card = modelCard(page, selector, title);
+      await expect(card).toHaveCount(1);
+      await card.click();
+      await expect(listbox).toHaveCount(0);
+      await expect(label).toHaveText(title);
+      const state = await readState(page);
+      expect(state.model.live.inference_weight_mode).toBe(value);
+      expect(state.model.saved).toEqual([value, ...original.slice(1)]);
+      expect(state.model.prompt.inference_weight_mode).toBe(value);
+    }
   });
 
   test("exposes the two LoRA mix widgets with their schema bounds and sends edits to the prompt", async ({
