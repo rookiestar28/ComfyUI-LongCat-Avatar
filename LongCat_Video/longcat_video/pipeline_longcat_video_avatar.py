@@ -41,7 +41,7 @@ def torch_gc():
     torch.cuda.ipc_collect()
 
 @torch.no_grad()
-def get_audio_embedding_whisper_(audio_encoder,speech_array, fps=25, device='cpu', sample_rate=16000):
+def get_audio_embedding_whisper_(audio_encoder,speech_array, fps=25, device='cpu', sample_rate=16000, use_loudness_norm: bool = True):
     """使用 Whisper encoder 提取音频特征。
     Args:
         speech_array: 原始音频波形 (numpy array, 单声道, sample_rate=16000)
@@ -82,7 +82,8 @@ def get_audio_embedding_whisper_(audio_encoder,speech_array, fps=25, device='cpu
         normalized_audio = pyln.normalize.loudness(audio_array, loudness, lufs)
         return normalized_audio
     # ---- 音频预处理 ----
-    speech_array = _loudness_norm(speech_array, sample_rate)
+    if use_loudness_norm:
+        speech_array = _loudness_norm(speech_array, sample_rate)
 
 
     # comfyui encoder
@@ -103,7 +104,7 @@ def get_audio_embedding_whisper_(audio_encoder,speech_array, fps=25, device='cpu
 
 
 @torch.no_grad()
-def get_audio_embedding_whisper(audio_encoder,audio_feature_extractor,speech_array, fps=25, device='cpu', sample_rate=16000):
+def get_audio_embedding_whisper(audio_encoder,audio_feature_extractor,speech_array, fps=25, device='cpu', sample_rate=16000, use_loudness_norm: bool = True):
     """使用 Whisper encoder 提取音频特征。
     Args:
         speech_array: 原始音频波形 (numpy array, 单声道, sample_rate=16000)
@@ -144,7 +145,8 @@ def get_audio_embedding_whisper(audio_encoder,audio_feature_extractor,speech_arr
         normalized_audio = pyln.normalize.loudness(audio_array, loudness, lufs)
         return normalized_audio
     # ---- 音频预处理 ----
-    speech_array = _loudness_norm(speech_array, sample_rate)
+    if use_loudness_norm:
+        speech_array = _loudness_norm(speech_array, sample_rate)
 
     # ---- Whisper feature extractor：wav → mel spectrogram ----
     mel_chunks = []
@@ -724,14 +726,18 @@ class LongCatVideoAvatarPipeline:
         else:
             raise NotImplementedError(f"Not supported resize_mode {resize_mode}")
 
-    def get_audio_embedding(self, speech_array, fps=32, device='cpu', sample_rate=16000, model_type="avatar-v1.0"):
+    def get_audio_embedding(self, speech_array, fps=32, device='cpu', sample_rate=16000,
+                            model_type="avatar-v1.0", use_loudness_norm: bool = True):
         if model_type == "avatar-v1.0":
             return self.get_audio_embedding_wav2vec2(speech_array, fps, device, sample_rate)
         if model_type == "avatar-v1.5":
-            return self.get_audio_embedding_whisper(speech_array, fps, device, sample_rate)
+            return self.get_audio_embedding_whisper(
+                speech_array, fps, device, sample_rate, use_loudness_norm=use_loudness_norm
+            )
 
     @torch.no_grad()
-    def get_audio_embedding_whisper(self, speech_array, fps=25, device='cpu', sample_rate=16000):
+    def get_audio_embedding_whisper(self, speech_array, fps=25, device='cpu', sample_rate=16000,
+                                    use_loudness_norm: bool = True):
         """使用 Whisper encoder 提取音频特征。
         Args:
             speech_array: 原始音频波形 (numpy array, 单声道, sample_rate=16000)
@@ -766,7 +772,8 @@ class LongCatVideoAvatarPipeline:
         video_length   = int(audio_duration * fps)
 
         # ---- 音频预处理 ----
-        speech_array = self._loudness_norm(speech_array, sample_rate)
+        if use_loudness_norm:
+            speech_array = self._loudness_norm(speech_array, sample_rate)
 
         # ---- Whisper feature extractor：wav → mel spectrogram ----
         mel_chunks = []
@@ -1014,6 +1021,8 @@ class LongCatVideoAvatarPipeline:
                     for i, t in enumerate(timesteps):
                         if self.interrupt:
                             continue
+                        if self.dit.lora_mix_config is not None:
+                            self.dit.set_lora_mix_step(i)
 
                         self._current_timestep = t
 
@@ -1283,6 +1292,8 @@ class LongCatVideoAvatarPipeline:
                 for i, t in enumerate(timesteps):
                     if self.interrupt:
                         continue
+                    if self.dit.lora_mix_config is not None:
+                        self.dit.set_lora_mix_step(i)
 
                     self._current_timestep = t
 
@@ -1644,6 +1655,8 @@ class LongCatVideoAvatarPipeline:
                 for i, t in enumerate(timesteps):
                     if self.interrupt:
                         continue
+                    if self.dit.lora_mix_config is not None:
+                        self.dit.set_lora_mix_step(i)
 
                     self._current_timestep = t
 

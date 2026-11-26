@@ -9,6 +9,16 @@ This directory contains a ComfyUI integration of selected LongCat-Video Avatar 1
 - Upstream project page: <https://meigen-ai.github.io/LongCat-Video-Avatar-1.5-Page/>
 - License source: `LongCat_Video/LICENSE`
 
+## Partial Sync From Upstream 58eb336
+
+Upstream commit `58eb336edc5c8c63389838727e40b8c18434e54e` is synced only in part. The reference commit above stays the base of the embedded source. The ported pieces are inert until a caller enables them:
+
+- `LongCatVideoAvatarTransformer3DModel.enable_lora_mix` and `set_lora_mix_step` (per-step mixing of two LoRA networks), with their two state attributes.
+- The per-step `set_lora_mix_step` hook in the three denoising loops of `LongCatVideoAvatarPipeline` (`generate_at2v`, `generate_ai2v`, `generate_avc`). It does nothing unless a mix was enabled.
+- The `use_loudness_norm` switch, on by default, on the Whisper audio-embedding helpers and on the `get_audio_embedding` dispatch. The Wav2Vec2 path is unchanged.
+
+Intentionally not synced: the static `merge_lora` weight merge, the rotary and key/value reorder changes, the GPU rotary cache, and the FP8, compile, FlashAttention-3, context-parallel and prompt-cache paths.
+
 ## Embedded Source Boundary
 
 The following paths are treated as upstream-mirrored LongCat-Video runtime source with local compatibility patches:
