@@ -1,6 +1,6 @@
 # LongCat-Video Upstream Provenance
 
-This directory contains a ComfyUI integration of selected LongCat-Video Avatar 1.5 runtime code.
+This directory contains a ComfyUI integration of selected LongCat-Video Avatar 1.5 and Avatar 1.6 runtime code.
 
 ## Upstream Source
 
@@ -53,6 +53,7 @@ The following paths are local ComfyUI integration and contract layers:
 - `LongCat_Video/sampler_contract.py`
 - `LongCat_Video/scheduler_contract.py`
 - `LongCat_Video/text_conditioning.py`
+- `LongCat_Video/utils.py`
 - `LongCat_Video/video_output.py`
 
 ## Local Patch Categories
@@ -60,7 +61,7 @@ The following paths are local ComfyUI integration and contract layers:
 Local patches are allowed only when they serve the ComfyUI integration contract:
 
 - ComfyUI node input/output adaptation.
-- Avatar 1.5 checkpoint and sharded-weight loading.
+- Avatar 1.5 and Avatar 1.6 checkpoint and sharded-weight loading.
 - Official text/audio conditioning parity.
 - CUDA runtime, attention backend, host-memory coexistence, and memory/offload controls.
 - Native ComfyUI audio muxing with a bounded legacy media-path compatibility boundary.
@@ -70,7 +71,7 @@ Local patches are allowed only when they serve the ComfyUI integration contract:
 
 ## Legacy Cleanup Policy
 
-The first ComfyUI wrapper seed left compatibility shortcuts, stale comments, permissive fallbacks, and helper code that are not part of the supported Avatar 1.5 contract.
+The first ComfyUI wrapper seed left compatibility shortcuts, stale comments, permissive fallbacks, and helper code that are not part of the supported Avatar 1.5 and Avatar 1.6 contract.
 
 When touching a module in this directory, remove stale debris if it is not required by a supported workflow or covered compatibility contract. If legacy behavior must remain, document why in the implementation record and add a focused test for the retained behavior.
 

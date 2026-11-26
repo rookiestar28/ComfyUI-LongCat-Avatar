@@ -110,7 +110,7 @@ Typical files:
 
 ### Workflow Tests
 
-Workflow tests validate example workflow structure.
+Workflow tests validate the structure of both example workflows, `example_workflows/longcat-avatar1.5.json` and `example_workflows/longcat-avatar1.6.json`.
 
 They must reject:
 
@@ -122,6 +122,7 @@ They must reject:
 Typical files:
 
 - `tests/test_workflow_contract.py`
+- `tests/test_avatar_v16_workflow_contract.py`
 
 ### Static And Hygiene Gates
 
@@ -140,6 +141,8 @@ If pre-commit is unavailable in the local environment, record the exact error an
 ### Browser E2E
 
 Frontend interaction changes require the real Chromium gate in `tests/E2E_TESTING_SOP.md`. Read `tests/E2E_TESTING_NOTICE.md` and then the SOP before execution. Python source-string tests remain useful guards but are not browser evidence.
+
+The browser suite runs both example workflows: `tests/e2e/current-frontend.spec.mjs` covers the Avatar 1.5 workflow, and `tests/e2e/avatar-v16.spec.mjs` covers the Avatar 1.6 workflow and its new controls. The Python guards for the suite are `tests/test_browser_e2e_contract.py` and `tests/test_avatar_v16_browser_contract.py`.
 
 Node.js 18+ is mandatory. On Windows, keep npm's cache inside the ignored workspace and run:
 

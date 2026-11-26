@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "comfyui-longcat-avatar"
-description = "ComfyUI custom nodes for LongCat Video Avatar 1.5 audio-driven human video generation."
+description = "ComfyUI custom nodes for LongCat Video Avatar 1.5 and 1.6 audio-driven human video generation."
 version = "0.3.0"
 license = {file = "LICENSE"}
 readme = "README.md"
