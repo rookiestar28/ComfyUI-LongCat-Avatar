@@ -28,9 +28,11 @@ from .LongCat_Video.lora_mix_contract import (
     restore_lora_mix_baseline,
 )
 from .LongCat_Video.model_contract import (
+    AVATAR_V15,
     OFFICIAL_V15_DISTILL_AUDIO_CFG,
     OFFICIAL_V15_DISTILL_STEPS,
     OFFICIAL_V15_DISTILL_TEXT_CFG,
+    SUPPORTED_MODEL_TYPES,
     describe_ignored_lora_selection,
     model_type_of,
 )
@@ -530,18 +532,29 @@ class LongCat_Video_SM_Audio(io.ComfyNode):
                 io.Combo.Input("audio_type",options= ['para', 'add']),
                 io.String.Input("p_box",default="",multiline=False),
                 io.Audio.Input("left_audio",optional=True),
+                # IMPORTANT: keep this the last input and optional. Saved workflows map widget values by position
+                # (required widgets first, then optional ones), so a new widget at the end leaves old values in place;
+                # Core also rejects an API-format prompt that omits a required input.
+                io.Combo.Input(
+                    "model_version",
+                    options=list(SUPPORTED_MODEL_TYPES),
+                    default=AVATAR_V15,
+                    optional=True,
+                    tooltip="Avatar version of the model this audio will drive. It must match the connected model: "
+                    "Avatar 1.6 prepares its audio differently from Avatar 1.5, and the Sampler rejects a mismatch.",
+                ),
             ],
             outputs=[
                 io.Conditioning.Output(display_name="au_cond"),
                 ],
         )
     @classmethod
-    def execute(cls, audio_encoder,audio,save_fps,audio_type,p_box,left_audio=None,num_segments=None) -> io.NodeOutput:
+    def execute(cls, audio_encoder,audio,save_fps,audio_type,p_box,left_audio=None,num_segments=None,model_version=AVATAR_V15) -> io.NodeOutput:
         parsed_p_box = parse_person_boxes(p_box)
         runtime_device = get_runtime_device()
 
         # IMPORTANT: legacy exported workflows may still carry num_segments; duration is now audio-driven.
-        au_cond=get_audio_emb(audio_encoder,audio,left_audio,audio_type,save_fps,runtime_device,p_box=parsed_p_box)
+        au_cond=get_audio_emb(audio_encoder,audio,left_audio,audio_type,save_fps,runtime_device,p_box=parsed_p_box,model_type=model_version)
         clear_comfyui_cache()
         return io.NodeOutput(au_cond)
 

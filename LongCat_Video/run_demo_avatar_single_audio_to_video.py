@@ -21,6 +21,7 @@ from .model_contract import (
     AVATAR_V15,
     describe_ignored_lora_selection,
     pipeline_model_type,
+    require_supported_model_type,
     resolve_avatar_model_contract,
     validate_state_dict_result,
 )
@@ -33,6 +34,7 @@ from .attention_contract import (
     validate_attention_mode_availability,
 )
 from .audio_contract import (
+    audio_processing_duration,
     build_avatar_audio_payload,
     calculate_generate_duration,
     calculate_num_segments_for_prepared_audio_lengths,
@@ -40,6 +42,7 @@ from .audio_contract import (
     calculate_target_output_frames_for_sample_count,
     ensure_mono_waveform_array,
     target_sample_count,
+    uses_loudness_normalization,
     validate_audio_conditioning_payload,
     validate_audio_embedding,
     validate_audio_type,
@@ -276,6 +279,12 @@ def prepare_audio(audio, sample_rate=16000):
     return speech_array,sr
 
 def get_audio_emb(audio_encoder,audio,left_audio,audio_type,save_fps,device,p_box,model_type='avatar-v1.5' ):
+    # An unsupported model type must fail before any audio is prepared or any encoder is touched.
+    model_type = require_supported_model_type(model_type)
+    # CRITICAL: this one value feeds every Whisper call below and the loudness flag recorded on the payload.
+    # A call that leaves out the keyword falls back to normalizing, which silently breaks Avatar 1.6 conditioning,
+    # and Avatar 1.5 must keep normalizing. Pass the keyword to every Whisper call, never to only some of them.
+    use_loudness_norm = uses_loudness_normalization(model_type)
     num_frames=93
     num_cond_frames = 13
     audio_stride=1
@@ -318,13 +327,14 @@ def get_audio_emb(audio_encoder,audio,left_audio,audio_type,save_fps,device,p_bo
             num_frames=num_frames,
             num_cond_frames=num_cond_frames,
         )
-        left_speech_array_ext, right_speech_array_ext = audio_prepare_multi(left_speech_array,speech_array, generate_duration, sr=sr, audio_type=audio_type)
+        audio_process_duration = audio_processing_duration(generate_duration, model_type)
+        left_speech_array_ext, right_speech_array_ext = audio_prepare_multi(left_speech_array,speech_array, audio_process_duration, sr=sr, audio_type=audio_type)
         if isinstance(audio_encoder,dict):
-            left_full_audio_emb = get_audio_embedding_whisper(audio_encoder["audio_encoder"].to(device), audio_encoder["audio_feature_extractor"], left_speech_array_ext, fps=save_fps*audio_stride, device="cuda" if torch.cuda.is_available() else "cpu", sample_rate=sr)
-            full_audio_emb = get_audio_embedding_whisper(audio_encoder["audio_encoder"].to(device), audio_encoder["audio_feature_extractor"], right_speech_array_ext, fps=save_fps*audio_stride, device="cuda" if torch.cuda.is_available() else "cpu", sample_rate=sr)
+            left_full_audio_emb = get_audio_embedding_whisper(audio_encoder["audio_encoder"].to(device), audio_encoder["audio_feature_extractor"], left_speech_array_ext, fps=save_fps*audio_stride, device="cuda" if torch.cuda.is_available() else "cpu", sample_rate=sr, use_loudness_norm=use_loudness_norm)
+            full_audio_emb = get_audio_embedding_whisper(audio_encoder["audio_encoder"].to(device), audio_encoder["audio_feature_extractor"], right_speech_array_ext, fps=save_fps*audio_stride, device="cuda" if torch.cuda.is_available() else "cpu", sample_rate=sr, use_loudness_norm=use_loudness_norm)
         else:
-            left_full_audio_emb = get_audio_embedding_whisper_(audio_encoder, left_speech_array_ext, fps=save_fps*audio_stride, )
-            full_audio_emb = get_audio_embedding_whisper_(audio_encoder, right_speech_array_ext, fps=save_fps*audio_stride,)
+            left_full_audio_emb = get_audio_embedding_whisper_(audio_encoder, left_speech_array_ext, fps=save_fps*audio_stride, use_loudness_norm=use_loudness_norm)
+            full_audio_emb = get_audio_embedding_whisper_(audio_encoder, right_speech_array_ext, fps=save_fps*audio_stride, use_loudness_norm=use_loudness_norm)
 
         validate_matching_audio_embedding_shapes(
             ("left_full_audio_emb", left_full_audio_emb),
@@ -332,9 +342,9 @@ def get_audio_emb(audio_encoder,audio,left_audio,audio_type,save_fps,device,p_bo
         )
         if use_background_silent_audio:
             if isinstance(audio_encoder,dict):
-                back_full_audio_emb = get_audio_embedding_whisper(audio_encoder["audio_encoder"].to(device), audio_encoder["audio_feature_extractor"], np.zeros_like(left_speech_array_ext), fps=save_fps*audio_stride, device="cuda" if torch.cuda.is_available() else "cpu", sample_rate=sr)
+                back_full_audio_emb = get_audio_embedding_whisper(audio_encoder["audio_encoder"].to(device), audio_encoder["audio_feature_extractor"], np.zeros_like(left_speech_array_ext), fps=save_fps*audio_stride, device="cuda" if torch.cuda.is_available() else "cpu", sample_rate=sr, use_loudness_norm=use_loudness_norm)
             else:
-                back_full_audio_emb = get_audio_embedding_whisper_(audio_encoder,np.zeros_like(left_speech_array_ext), fps=save_fps*audio_stride, )
+                back_full_audio_emb = get_audio_embedding_whisper_(audio_encoder,np.zeros_like(left_speech_array_ext), fps=save_fps*audio_stride, use_loudness_norm=use_loudness_norm)
         if use_background_silent_audio:
             validate_matching_audio_embedding_shapes(
                 ("left_full_audio_emb", left_full_audio_emb),
@@ -356,13 +366,14 @@ def get_audio_emb(audio_encoder,audio,left_audio,audio_type,save_fps,device,p_bo
             num_frames=num_frames,
             num_cond_frames=num_cond_frames,
         )
-        added_sample_nums = target_sample_count(generate_duration, sr) - len(speech_array)
+        audio_process_duration = audio_processing_duration(generate_duration, model_type)
+        added_sample_nums = target_sample_count(audio_process_duration, sr) - len(speech_array)
         if added_sample_nums > 0:
             speech_array = np.append(speech_array, [0.]*added_sample_nums)
         if isinstance(audio_encoder,dict):
-            full_audio_emb = get_audio_embedding_whisper(audio_encoder["audio_encoder"].to(device), audio_encoder["audio_feature_extractor"], speech_array, fps=save_fps*audio_stride, device="cuda" if torch.cuda.is_available() else "cpu", sample_rate=sr)
+            full_audio_emb = get_audio_embedding_whisper(audio_encoder["audio_encoder"].to(device), audio_encoder["audio_feature_extractor"], speech_array, fps=save_fps*audio_stride, device="cuda" if torch.cuda.is_available() else "cpu", sample_rate=sr, use_loudness_norm=use_loudness_norm)
         else:
-            full_audio_emb=get_audio_embedding_whisper_(audio_encoder, speech_array, fps=save_fps*audio_stride, ) #torch.Size([2142, 5, 1280])
+            full_audio_emb=get_audio_embedding_whisper_(audio_encoder, speech_array, fps=save_fps*audio_stride, use_loudness_norm=use_loudness_norm) #torch.Size([2142, 5, 1280])
     validate_audio_embedding(full_audio_emb, "full_audio_emb")
     if isinstance(audio_encoder,dict):
         audio_encoder["audio_encoder"].to("cpu")
@@ -380,6 +391,7 @@ def get_audio_emb(audio_encoder,audio,left_audio,audio_type,save_fps,device,p_bo
         other_person_bbox=other_person_bbox,
         use_background_silent_audio=use_background_silent_audio,
         target_output_frames=target_output_frames,
+        model_type=model_type,
     )
 
 

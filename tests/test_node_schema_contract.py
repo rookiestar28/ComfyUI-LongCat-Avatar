@@ -759,7 +759,7 @@ class NodeSchemaContractTests(unittest.TestCase):
 
         self.assertEqual(result, ({"num_segments": 6},))
         self.assertEqual(calls[0][0], ("encoder", "audio", None, "para", 25, "cuda:0"))
-        self.assertEqual(calls[0][1], {"p_box": "boxes"})
+        self.assertEqual(calls[0][1], {"p_box": "boxes", "model_type": "avatar-v1.5"})
 
     def test_audio_window_schema_exposes_continuation_controls(self):
         with loaded_longcat_node_module() as node_module:

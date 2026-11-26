@@ -10,6 +10,7 @@ from .lora_mix_contract import (
     LoraMixSelection,
     resolve_lora_mix_selection,
 )
+from .audio_contract import validate_audio_model_match
 from .model_contract import AVATAR_V15, normalize_sampling_parameters
 from .video_output import normalize_mux_audio_path
 
@@ -207,6 +208,8 @@ def build_sampler_execution_request(
         mask_frame_range=mask_frame_range,
         image=image,
     )
+    # After the input checks, so their errors keep priority; before any sampling or runtime work.
+    validate_audio_model_match(audio_conditioning, model_type)
     normalized_ref_img_index, normalized_mask_frame_range = validate_continuation_parameters(
         ref_img_index,
         mask_frame_range,

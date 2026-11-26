@@ -383,10 +383,13 @@ def _run_sampler(node_module, model, events, *, generate=None, au_cond=None, **e
     node_module.generate = generate or default_generate
     node_module.save_muxed_video = lambda *args, **kwargs: ""
     output = io.StringIO()
+    # The default payload is encoded for the model under test, as the Audio Encode node does through model_version.
+    if au_cond is None:
+        au_cond = {"left_full_audio_emb": None, "model_type": model_contract.model_type_of(model)}
     with contextlib.redirect_stdout(output):
         try:
             result = node_module.LongCat_Video_SM_Sampler.execute(
-                model, "te", au_cond or {"left_full_audio_emb": None}, stage_1="at2v", **execute_kwargs
+                model, "te", au_cond, stage_1="at2v", **execute_kwargs
             )
         except BaseException:
             result = None
@@ -564,7 +567,9 @@ class SamplerRequestTests(unittest.TestCase):
             offload_device="cpu",
         )
         arguments.update(overrides)
-        return sampler_contract.build_sampler_execution_request({"left_full_audio_emb": None}, **arguments)
+        # The payload is encoded for the model under test (Avatar 1.5 when none is passed).
+        payload = {"left_full_audio_emb": None, "model_type": arguments.get("model_type", V15)}
+        return sampler_contract.build_sampler_execution_request(payload, **arguments)
 
     def test_request_carries_the_resolved_selection_for_both_versions(self):
         self.assertEqual(

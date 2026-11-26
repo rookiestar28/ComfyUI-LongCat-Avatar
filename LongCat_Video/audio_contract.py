@@ -5,6 +5,8 @@ import math
 import os
 from typing import Any
 
+from .model_contract import AVATAR_V15, AVATAR_V16, require_supported_model_type
+
 
 AVATAR_SAMPLE_RATE = 16000
 AVATAR_SAVE_FPS = 25
@@ -24,6 +26,49 @@ _SUPPORTED_LONGCAT_AVATAR_WHISPER_ENCODERS_LOWER = tuple(
     encoder.lower() for encoder in SUPPORTED_LONGCAT_AVATAR_WHISPER_ENCODERS
 )
 LONGCAT_AVATAR_WHISPER_STATE_DICT_PREFIX = "model."
+# Avatar 1.6 prepares one more second of audio than the generated duration; Avatar 1.5 keeps its own length.
+AVATAR_V16_AUDIO_PADDING_SECONDS = 1.0
+
+
+def uses_loudness_normalization(model_type: str) -> bool:
+    """Whether the audio is loudness-normalized before Whisper: False only for Avatar 1.6, as in upstream."""
+    return require_supported_model_type(model_type) != AVATAR_V16
+
+
+def audio_processing_duration(generate_duration: float, model_type: str) -> float:
+    """Seconds of audio to prepare for a generation of ``generate_duration`` seconds."""
+    # CRITICAL: only Avatar 1.6 gets the extra second. Upstream applies it to every model type, but Avatar 1.5
+    # output must stay exactly as it was, so do not "fix" the Avatar 1.5 branch to match upstream.
+    if generate_duration <= 0:
+        raise ValueError("generate_duration must be greater than 0.")
+    if require_supported_model_type(model_type) == AVATAR_V16:
+        return generate_duration + AVATAR_V16_AUDIO_PADDING_SECONDS
+    return generate_duration
+
+
+def audio_payload_model_type(au_cond: Mapping[str, Any]) -> str:
+    """The model type an audio payload was encoded for. A payload without the field reads as Avatar 1.5."""
+    return require_supported_model_type(au_cond.get("model_type", AVATAR_V15))
+
+
+def validate_audio_model_match(au_cond: Mapping[str, Any], model_type: str) -> None:
+    """Raise an actionable error when the audio was encoded for another Avatar version than the model's."""
+    # CRITICAL: embeddings encoded for one Avatar version silently degrade lip-sync under the other, with no error,
+    # so this check must stay in the Sampler's validation path before any runtime work starts.
+    # A payload without the field must read as Avatar 1.5 (an encode made before the field existed),
+    # never as a reason to skip the check: skipping it would let Avatar 1.5 embeddings drive an Avatar 1.6 model.
+    model_type = require_supported_model_type(model_type)
+    encoded_for = audio_payload_model_type(au_cond)
+    if encoded_for == model_type:
+        return
+    if "model_type" in au_cond:
+        origin = f"Audio conditioning was encoded for '{encoded_for}'"
+    else:
+        origin = f"Audio conditioning without a model_type reads as '{encoded_for}'"
+    raise ValueError(
+        f"{origin}, but the connected model is '{model_type}'. "
+        f"Set the Audio Encode node's model_version to '{model_type}' and encode the audio again."
+    )
 
 
 def validate_longcat_avatar_whisper_model_name(audio_encoder_name: str) -> str:
@@ -413,6 +458,11 @@ def validate_avatar_audio_payload_metadata(payload: Mapping[str, Any]) -> None:
     validate_audio_type(str(payload.get("audio_type", "")))
     _validate_non_negative_number(payload.get("audio_scale", 1.0), "audio_scale")
     _validate_non_negative_number(payload.get("audio_cfg_scale", 1.0), "audio_cfg_scale")
+    # A payload encoded before these fields existed has neither; both are checked only when present.
+    if "model_type" in payload:
+        require_supported_model_type(payload["model_type"])
+    if "loudness_normalized" in payload and not isinstance(payload["loudness_normalized"], bool):
+        raise TypeError("Audio payload loudness_normalized must be a bool when provided.")
 
     masks = payload.get("masks")
     if masks is not None and not isinstance(masks, Mapping):
@@ -440,9 +490,12 @@ def build_avatar_audio_payload(
     audio_cfg_scale: float = 1.0,
     audio_encoder_type: str = "whisper",
     target_output_frames: int | None = None,
+    model_type: str = AVATAR_V15,
 ) -> dict[str, Any]:
     if int(audio_stride) != AVATAR_AUDIO_STRIDE:
         raise ValueError(f"Avatar v1.5 audio_stride must be {AVATAR_AUDIO_STRIDE}.")
+    # The recorded flag is derived from the model type, so it cannot disagree with the rule the encode used.
+    loudness_normalized = uses_loudness_normalization(model_type)
     num_segments = int(num_segments)
     save_fps = int(save_fps)
     generate_duration = calculate_generate_duration(save_fps, num_segments)
@@ -482,6 +535,8 @@ def build_avatar_audio_payload(
         "audio_features": audio_features,
         "speaker_roles": speaker_roles,
         "audio_encoder_type": audio_encoder_type,
+        "model_type": model_type,
+        "loudness_normalized": loudness_normalized,
         "audio_scale": float(audio_scale),
         "audio_cfg_scale": float(audio_cfg_scale),
         "audio_type": audio_type,
@@ -517,7 +572,9 @@ def build_multi_speaker_audio_payload(
     audio_cfg_scale: float = 1.0,
     audio_encoder_type: str = "whisper",
     target_output_frames: int | None = None,
+    model_type: str = AVATAR_V15,
 ) -> dict[str, Any]:
+    loudness_normalized = uses_loudness_normalization(model_type)
     if not isinstance(speaker_embeddings, Mapping) or not speaker_embeddings:
         raise ValueError("speaker_embeddings must contain at least one named speaker track.")
     if len(speaker_embeddings) > MAX_ADVANCED_SPEAKER_TRACKS:
@@ -553,6 +610,8 @@ def build_multi_speaker_audio_payload(
         "speaker_mode": speaker_mode,
         "multi_audio_semantics": "parallel_overlay" if audio_type == AUDIO_TYPE_PARA else "sequential_add",
         "audio_encoder_type": audio_encoder_type,
+        "model_type": model_type,
+        "loudness_normalized": loudness_normalized,
         "audio_scale": float(audio_scale),
         "audio_cfg_scale": float(audio_cfg_scale),
         "audio_type": audio_type,
