@@ -88,7 +88,7 @@ Each output had the frame count that the segment arithmetic expects, a non-const
 
 Every run in this table used `attention_mode=sdpa`. Both bundled example workflows save `sageattn`, and generation with `sageattn` was not verified on that host (SageAttention's Triton kernels build a small helper library the first time they run on Windows). Avatar 1.6 BF16 generation, two-speaker generation, 720p generation with Avatar 1.6, and macOS or MLX with Avatar 1.6 were not run.
 
-With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` completed Avatar 1.6 INT8 single-audio generation in one segment (75 frames at 25 fps) and Avatar 1.5 INT8 single-audio generation in two segments (150 frames at 25 fps). The Avatar 1.5 run used the continuation KV cache for the second segment. Both runs exercised the prebuilt kernel for self and audio attention and used SDPA for text attention.
+With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` completed Avatar 1.6 INT8 single-audio generation in one segment (75 frames at 25 fps) and Avatar 1.5 INT8 single-audio generation in two segments (150 frames at 25 fps). The Avatar 1.5 run used the continuation KV cache for the second segment. Both runs exercised the prebuilt kernel for self and audio attention and used SDPA for text attention. These completion and sanity checks leave lip-sync, identity, and image-quality stability unmeasured.
 
 ## Table of Contents
 
