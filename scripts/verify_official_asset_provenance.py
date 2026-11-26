@@ -161,13 +161,30 @@ def _semantic_required_paths(asset_role: str) -> tuple[str, ...]:
             "tokenizer/tokenizer.json",
             "tokenizer/tokenizer_config.json",
         )
+    if asset_role == "official_v16_sharded":
+        return (
+            "base_model/config.json",
+            "base_model/diffusion_pytorch_model.safetensors.index.json",
+            "scheduler/scheduler_config.json",
+            "loraA/lora.safetensors",
+            "loraB/lora.safetensors",
+        )
+    if asset_role == "official_v16_int8_sharded":
+        return (
+            "base_model_int8/config.json",
+            "base_model_int8/quantization_config.json",
+            "base_model_int8/quantized_model.safetensors.index.json",
+            "scheduler/scheduler_config.json",
+            "loraA/lora.safetensors",
+            "loraB/lora.safetensors",
+        )
     raise ValueError("unknown official asset role")
 
 
 def _index_path(asset_role: str) -> str:
-    if asset_role == "official_sharded":
+    if asset_role in ("official_sharded", "official_v16_sharded"):
         return "base_model/diffusion_pytorch_model.safetensors.index.json"
-    if asset_role == "official_int8_sharded":
+    if asset_role in ("official_int8_sharded", "official_v16_int8_sharded"):
         return "base_model_int8/quantized_model.safetensors.index.json"
     if asset_role == "official_longcat_text_encoder":
         return "text_encoder/model.safetensors.index.json"

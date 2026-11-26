@@ -27,6 +27,20 @@ const MODES = {
     path: "ComfyUI/models/longcat/LongCat-Video-Avatar-1.5/base_model_int8/",
     icon: "chip",
   },
+  official_v16_sharded: {
+    title: "Official 1.6",
+    badge: "AUTO",
+    detail: "Avatar 1.6 BF16 sharded DiT",
+    path: "ComfyUI/models/longcat/LongCat-Video-Avatar-1.6/base_model/",
+    icon: "cloud",
+  },
+  official_v16_int8_sharded: {
+    title: "Official 1.6 INT8",
+    badge: "LOW VRAM",
+    detail: "Avatar 1.6 INT8 sharded DiT",
+    path: "ComfyUI/models/longcat/LongCat-Video-Avatar-1.6/base_model_int8/",
+    icon: "chip",
+  },
 };
 
 const ICONS = {

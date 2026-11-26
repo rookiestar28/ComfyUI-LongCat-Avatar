@@ -42,12 +42,17 @@ from .LongCat_Video.text_conditioning import (
 from .LongCat_Video.video_output import normalize_mux_audio_path, save_muxed_video
 from .LongCat_Video.attention_contract import ATTENTION_MODES
 from .LongCat_Video.checkpoint_contract import (
+    OFFICIAL_CHECKPOINT_SOURCES,
     OFFICIAL_INT8_SHARDED,
     OFFICIAL_SHARDED,
+    OFFICIAL_V16_INT8_SHARDED,
+    OFFICIAL_V16_SHARDED,
     SINGLE_FILE_SAFETENSORS,
     build_download_manifest,
     download_missing_checkpoint_assets,
     inspect_checkpoint_source,
+    is_int8_checkpoint_source,
+    model_type_for_checkpoint_source,
 )
 from .LongCat_Video.debug_profile import LongCatDebugProfiler
 
@@ -62,11 +67,15 @@ INFERENCE_WEIGHT_MODES = [
     SINGLE_FILE_SAFETENSORS,
     OFFICIAL_SHARDED,
     OFFICIAL_INT8_SHARDED,
+    OFFICIAL_V16_SHARDED,
+    OFFICIAL_V16_INT8_SHARDED,
 ]
 DEFAULT_SINGLE_FILE_DIT = "LongCat-Video-Avatar-1.5-int8.safetensors"
 DEFAULT_OFFICIAL_CHECKPOINTS = {
     OFFICIAL_SHARDED: "LongCat-Video-Avatar-1.5/base_model/diffusion_pytorch_model.safetensors.index.json",
     OFFICIAL_INT8_SHARDED: "LongCat-Video-Avatar-1.5/base_model_int8/quantized_model.safetensors.index.json",
+    OFFICIAL_V16_SHARDED: "LongCat-Video-Avatar-1.6/base_model/diffusion_pytorch_model.safetensors.index.json",
+    OFFICIAL_V16_INT8_SHARDED: "LongCat-Video-Avatar-1.6/base_model_int8/quantized_model.safetensors.index.json",
 }
 
 
@@ -148,7 +157,7 @@ class LongCat_Video_SM_Model(io.ComfyNode):
         dit_path=folder_paths.get_full_path("diffusion_models",diffusion_models) if diffusion_models is not None else None
         vae_path=folder_paths.get_full_path("vae",vae) if vae != "none" else None
         lora_path=folder_paths.get_full_path("loras",lora) if lora != "none" else None
-        if inference_weight_mode in (OFFICIAL_SHARDED, OFFICIAL_INT8_SHARDED):
+        if inference_weight_mode in OFFICIAL_CHECKPOINT_SOURCES:
             official_checkpoint_path = _resolve_official_checkpoint_path(
                 inference_weight_mode,
                 bool(auto_download_missing_weights),
@@ -158,7 +167,8 @@ class LongCat_Video_SM_Model(io.ComfyNode):
                 vae_path,
                 lora_path,
                 node_longcat_path,
-                use_int8=inference_weight_mode == OFFICIAL_INT8_SHARDED,
+                use_int8=is_int8_checkpoint_source(inference_weight_mode),
+                model_type=model_type_for_checkpoint_source(inference_weight_mode),
                 checkpoint_source=inference_weight_mode,
                 official_checkpoint_path=official_checkpoint_path,
                 attention_mode=attention_mode,

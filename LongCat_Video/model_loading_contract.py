@@ -10,6 +10,8 @@ from typing import Any
 from .checkpoint_contract import (
     OFFICIAL_INT8_SHARDED,
     OFFICIAL_SHARDED,
+    OFFICIAL_V16_INT8_SHARDED,
+    OFFICIAL_V16_SHARDED,
     SINGLE_FILE_SAFETENSORS,
 )
 
@@ -41,7 +43,8 @@ def resolve_dit_load_plan(contract: object) -> DitLoadPlan:
             use_int8=use_int8,
         )
 
-    if source_kind == OFFICIAL_SHARDED:
+    # Avatar 1.6 ships the same official shard layout (index file and folders), so it reuses the same loader kinds.
+    if source_kind in (OFFICIAL_SHARDED, OFFICIAL_V16_SHARDED):
         return DitLoadPlan(
             loader_kind="official_sharded",
             checkpoint_root=getattr(contract, "checkpoint_root", None),
@@ -52,7 +55,7 @@ def resolve_dit_load_plan(contract: object) -> DitLoadPlan:
             use_int8=False,
         )
 
-    if source_kind == OFFICIAL_INT8_SHARDED:
+    if source_kind in (OFFICIAL_INT8_SHARDED, OFFICIAL_V16_INT8_SHARDED):
         return DitLoadPlan(
             loader_kind="official_sharded_int8",
             checkpoint_root=getattr(contract, "checkpoint_root", None),

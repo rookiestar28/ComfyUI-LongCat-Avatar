@@ -106,6 +106,8 @@ class ModelDownloadContractTests(unittest.TestCase):
             "official_sharded",
             "official_int8_sharded",
             "official_longcat_text_encoder",
+            "official_v16_sharded",
+            "official_v16_int8_sharded",
         })
         for provenance in OFFICIAL_ASSET_PROVENANCE.values():
             self.assertRegex(provenance.revision, r"^[0-9a-f]{40}$")
@@ -371,7 +373,7 @@ class ModelDownloadContractTests(unittest.TestCase):
         urlopen.assert_not_called()
         report = json.loads(output.getvalue())
         self.assertFalse(report["network_used"])
-        self.assertEqual(len(report["assets"]), 3)
+        self.assertEqual(len(report["assets"]), 5)
 
     def test_live_maintainer_verifier_uses_fixed_official_endpoints(self):
         calls = []
@@ -406,7 +408,7 @@ class ModelDownloadContractTests(unittest.TestCase):
 
         self.assertTrue(report["ok"])
         self.assertTrue(report["network_used"])
-        self.assertEqual(len(report["assets"]), 3)
+        self.assertEqual(len(report["assets"]), 5)
         self.assertTrue(all(asset["valid_structure"] for asset in report["assets"]))
         self.assertTrue(all(timeout == 15.0 for _url, timeout in calls))
 

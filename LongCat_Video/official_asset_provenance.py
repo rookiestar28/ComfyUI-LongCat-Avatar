@@ -35,6 +35,8 @@ _AVATAR_REPO_ID = "meituan-longcat/LongCat-Video-Avatar-1.5"
 _AVATAR_REVISION = "92016c71d5d318d0f5d84e4db30015a571484ab6"  # pragma: allowlist secret
 _BASE_REPO_ID = "meituan-longcat/LongCat-Video"
 _BASE_REVISION = "03b55529b1d1d4045f5fbe14d65c8c6e8116b278"  # pragma: allowlist secret
+_AVATAR_V16_REPO_ID = "meituan-longcat/LongCat-Video-Avatar-1.6"
+_AVATAR_V16_REVISION = "acfc628244201fc53fb6fe8a8903c5bac9bdf68f"  # pragma: allowlist secret
 
 AVATAR_SHARDED_PROVENANCE = OfficialAssetProvenance(
     asset_role="official_sharded",
@@ -225,10 +227,156 @@ TEXT_ENCODER_PROVENANCE = OfficialAssetProvenance(
     ),
 )
 
+AVATAR_V16_SHARDED_PROVENANCE = OfficialAssetProvenance(
+    asset_role="official_v16_sharded",
+    repo_id=_AVATAR_V16_REPO_ID,
+    revision=_AVATAR_V16_REVISION,
+    allow_patterns=(
+        "base_model/config.json",
+        "base_model/diffusion_pytorch_model.safetensors.index.json",
+        "base_model/diffusion_pytorch_model-*.safetensors",
+        "scheduler/*",
+        "loraA/lora.safetensors",
+        "loraB/lora.safetensors",
+    ),
+    content=(
+        _content("base_model/config.json", 854, "ad62bd632fac04e1602e57bf3592b174dc53ebbf"),  # pragma: allowlist secret
+        _content(
+            "base_model/diffusion_pytorch_model-00001-of-00006.safetensors",
+            5038262208,
+            "3eca09a2bffc501c38522db0d3f0335f46509ae5",  # pragma: allowlist secret
+            "bdda91efcb20fbd04bb329b6f069f68ff97e86054ddc7034bc2d55a297abf88e",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model/diffusion_pytorch_model-00002-of-00006.safetensors",
+            5355725552,
+            "85a38392e7b047eb41c5a7778893fce42df512c1",  # pragma: allowlist secret
+            "a94566ecbb61caa2909b5de78fc542513d9093f90b49b6805aa99f3a9539234c",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model/diffusion_pytorch_model-00003-of-00006.safetensors",
+            5458518600,
+            "8c43eb64a0f13f50cee10c1b53c4edfda1a18b9c",  # pragma: allowlist secret
+            "4af3d66b9789caf0a11f4e5cb19e3298655ea4673c975cb288a34a0399c032c5",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model/diffusion_pytorch_model-00004-of-00006.safetensors",
+            5265572392,
+            "cc02e356f0b88d8d55eb98f5b7cba3f70f9b4cb5",  # pragma: allowlist secret
+            "311e2db9d5b89beae43bb97bd91fc44ca328c8711211b84112cc52f16ca3f7ac",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model/diffusion_pytorch_model-00005-of-00006.safetensors",
+            5353652768,
+            "dac06397ed24c3e575862c373b3701cbb1b7bdd0",  # pragma: allowlist secret
+            "c63a0f4c31c5860325a72b50bb0c60b05666be8a7646c53096b1b9e85ec9735b",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model/diffusion_pytorch_model-00006-of-00006.safetensors",
+            5234276864,
+            "59b64a5947c30b6012d615047929d75bbc50a5fe",  # pragma: allowlist secret
+            "aa524b4d584f8de9596b8e1b9ec3f59aa4feba6b3c54bb80292692e2698cf32c",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model/diffusion_pytorch_model.safetensors.index.json",
+            153152,
+            "554034387afb8ff232f57c262db96c6741afdc55",  # pragma: allowlist secret
+        ),
+        _content(
+            "loraA/lora.safetensors",
+            2523077984,
+            "2d4b7d04f18590e6f013b447d38cc1d0e71910d1",  # pragma: allowlist secret
+            "6e0d1ce0d8b3fdfd63fbdae4c25e1bbbb286b1cb198a2ec07d4c945e883c188c",  # pragma: allowlist secret
+        ),
+        _content(
+            "loraB/lora.safetensors",
+            2523077984,
+            "e5e19f54339e10925472e24e4cd45cbcffe3e042",  # pragma: allowlist secret
+            "5efc11d8eaa298cfa60fa20ce8f57e894df07deff61c922166aed8f4503e660b",  # pragma: allowlist secret
+        ),
+        _content(
+            "scheduler/scheduler_config.json",
+            213,
+            "a11b9a003af3c9e300f1857df3acc660dafeec0f",  # pragma: allowlist secret
+        ),
+    ),
+)
+
+AVATAR_V16_INT8_SHARDED_PROVENANCE = OfficialAssetProvenance(
+    asset_role="official_v16_int8_sharded",
+    repo_id=_AVATAR_V16_REPO_ID,
+    revision=_AVATAR_V16_REVISION,
+    allow_patterns=(
+        "base_model_int8/config.json",
+        "base_model_int8/quantization_config.json",
+        "base_model_int8/quantized_model.safetensors.index.json",
+        "base_model_int8/quantized_model-*.safetensors",
+        "scheduler/*",
+        "loraA/lora.safetensors",
+        "loraB/lora.safetensors",
+    ),
+    content=(
+        _content("base_model_int8/config.json", 854, "ad62bd632fac04e1602e57bf3592b174dc53ebbf"),  # pragma: allowlist secret
+        _content(
+            "base_model_int8/quantization_config.json",
+            193,
+            "8367e2973ccc39bd6c871e16d2c7843a37b73f20",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model_int8/quantized_model-00001-of-00004.safetensors",
+            4264635792,
+            "e4605fc5c76617a869e0eba682dac3531c49d0b6",  # pragma: allowlist secret
+            "59bc93c0100bbeb2f1cd4fcb274e556270248beadbcd5ce3386a1b35070ed2b5",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model_int8/quantized_model-00002-of-00004.safetensors",
+            4275232472,
+            "81b0d7374e69a22a2e84ccada9bcbecd6b9d867b",  # pragma: allowlist secret
+            "2e132eb2b8277a8c34ed6ac1ff823af35e7105219e18f7f619b943d8144b06f4",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model_int8/quantized_model-00003-of-00004.safetensors",
+            4275232472,
+            "9c5d82f6e2ad204acedb6748f4ffeae8fabe27b5",  # pragma: allowlist secret
+            "e382678dea3e8da14b9c0947381005b39268accba26df3aef0cb1b5e91852c2f",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model_int8/quantized_model-00004-of-00004.safetensors",
+            3065282200,
+            "eb39faf846653b06cf7cff57be7ca85cf274d589",  # pragma: allowlist secret
+            "69d819629f55e5a06c295dc03c55ba94b3557c885879802237ce593b74fb4df6",  # pragma: allowlist secret
+        ),
+        _content(
+            "base_model_int8/quantized_model.safetensors.index.json",
+            201884,
+            "5fe9d29b77315bca6b75d57efb4b61a661c5b678",  # pragma: allowlist secret
+        ),
+        _content(
+            "loraA/lora.safetensors",
+            2523077984,
+            "2d4b7d04f18590e6f013b447d38cc1d0e71910d1",  # pragma: allowlist secret
+            "6e0d1ce0d8b3fdfd63fbdae4c25e1bbbb286b1cb198a2ec07d4c945e883c188c",  # pragma: allowlist secret
+        ),
+        _content(
+            "loraB/lora.safetensors",
+            2523077984,
+            "e5e19f54339e10925472e24e4cd45cbcffe3e042",  # pragma: allowlist secret
+            "5efc11d8eaa298cfa60fa20ce8f57e894df07deff61c922166aed8f4503e660b",  # pragma: allowlist secret
+        ),
+        _content(
+            "scheduler/scheduler_config.json",
+            213,
+            "a11b9a003af3c9e300f1857df3acc660dafeec0f",  # pragma: allowlist secret
+        ),
+    ),
+)
+
 OFFICIAL_ASSET_PROVENANCE: Mapping[str, OfficialAssetProvenance] = MappingProxyType(
     {
         AVATAR_SHARDED_PROVENANCE.asset_role: AVATAR_SHARDED_PROVENANCE,
         AVATAR_INT8_SHARDED_PROVENANCE.asset_role: AVATAR_INT8_SHARDED_PROVENANCE,
         TEXT_ENCODER_PROVENANCE.asset_role: TEXT_ENCODER_PROVENANCE,
+        AVATAR_V16_SHARDED_PROVENANCE.asset_role: AVATAR_V16_SHARDED_PROVENANCE,
+        AVATAR_V16_INT8_SHARDED_PROVENANCE.asset_role: AVATAR_V16_INT8_SHARDED_PROVENANCE,
     }
 )

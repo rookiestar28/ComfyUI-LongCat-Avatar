@@ -19,6 +19,8 @@ from .longcat_video.modules.quantization import load_quantized_dit,get_config
 # from .longcat_video.context_parallel import context_parallel_util
 from .model_contract import (
     AVATAR_V15,
+    describe_ignored_lora_selection,
+    pipeline_model_type,
     resolve_avatar_model_contract,
     validate_state_dict_result,
 )
@@ -115,6 +117,9 @@ def load_longcat_video_model(model_path,vae_path,distill_checkpoint_path="", nod
         checkpoint_source=checkpoint_source,
         official_checkpoint_path=official_checkpoint_path,
     )
+    ignored_lora_note = describe_ignored_lora_selection(contract)
+    if ignored_lora_note is not None:
+        print(f"[INFO] {ignored_lora_note}")
     use_distill = contract.use_distill
     attention_mode = normalize_attention_mode(attention_mode)
     validate_attention_mode_availability(attention_mode)
@@ -191,6 +196,10 @@ def load_longcat_video_model(model_path,vae_path,distill_checkpoint_path="", nod
         raise ValueError(f"Unsupported model format: {contract.model_format}")
     if use_distill:
         dit.load_lora(contract.distill_checkpoint_path, "dmd", multiplier=1.0, lora_network_dim=128, lora_network_alpha=64)
+        if contract.opsd_checkpoint_path is not None:
+            # Avatar 1.6 ships a second (OPSD) LoRA. It is only loaded here, never enabled: enable_loras(["dmd"]) wraps
+            # the DMD modules alone, so the OPSD weights stay idle on the CPU until the LoRA-mix step uses them.
+            dit.load_lora(contract.opsd_checkpoint_path, "opsd", multiplier=1.0, lora_network_dim=128, lora_network_alpha=64)
         dit.enable_loras(["dmd"])
     # initialize pipeline
     pipe = LongCatVideoAvatarPipeline(
@@ -201,12 +210,13 @@ def load_longcat_video_model(model_path,vae_path,distill_checkpoint_path="", nod
         dit = dit,
         audio_encoder=None,
         audio_feature_extractor=None,
-        model_type=contract.model_type
+        # CRITICAL: the embedded pipeline routes on its own model families; see pipeline_model_type().
+        model_type=pipeline_model_type(contract.model_type)
     )
     #pipe.to(local_rank)
     pipe.use_distill = use_distill
     pipe.use_int8 = contract.use_int8
-    pipe.model_type = contract.model_type
+    pipe.model_type = pipeline_model_type(contract.model_type)
     pipe.model_contract = contract
     pipe.effective_num_inference_steps = contract.effective_num_inference_steps
     pipe.effective_text_guidance_scale = contract.effective_text_guidance_scale

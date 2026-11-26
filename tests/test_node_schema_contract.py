@@ -114,6 +114,8 @@ class NodeSchemaContractTests(unittest.TestCase):
                 "single_file_safetensors",
                 "official_sharded",
                 "official_int8_sharded",
+                "official_v16_sharded",
+                "official_v16_int8_sharded",
             ],
         )
         self.assertEqual(

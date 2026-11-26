@@ -2,19 +2,34 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
-from typing import Iterable, Sequence
+from types import MappingProxyType
+from typing import Iterable, Mapping, Sequence
 
 from .checkpoint_contract import (
-    OFFICIAL_INT8_SHARDED,
+    AVATAR_V16,
+    OFFICIAL_CHECKPOINT_SOURCES,
     OFFICIAL_SHARDED,
+    OFFICIAL_V16_SHARDED,
     SINGLE_FILE_SAFETENSORS,
+    is_int8_checkpoint_source,
+    require_model_type_for_source,
     validate_checkpoint_source,
+    validate_lora_pair_compatibility,
 )
 
 
 AVATAR_V15 = "avatar-v1.5"
 AVATAR_V10 = "avatar-v1.0"
-SUPPORTED_MODEL_TYPES = (AVATAR_V15,)
+SUPPORTED_MODEL_TYPES = (AVATAR_V15, AVATAR_V16)
+# The plugin model type and the embedded pipeline's model family are two different names. The embedded pipeline
+# only routes on "avatar-v1.0" and "avatar-v1.5"; Avatar 1.6 runs through the "avatar-v1.5" family, as the upstream
+# Avatar 1.6 demos do.
+PIPELINE_MODEL_FAMILY: Mapping[str, str] = MappingProxyType(
+    {
+        AVATAR_V15: "avatar-v1.5",
+        AVATAR_V16: "avatar-v1.5",
+    }
+)
 OFFICIAL_V15_DISTILL_STEPS = 8
 OFFICIAL_V15_DISTILL_TEXT_CFG = 1.0
 OFFICIAL_V15_DISTILL_AUDIO_CFG = 1.0
@@ -54,6 +69,8 @@ class AvatarModelContract:
     checkpoint_subfolder: str | None = None
     checkpoint_index_path: str | None = None
     checkpoint_shard_paths: tuple[str, ...] = ()
+    opsd_checkpoint_path: str | None = None
+    ignored_lora_selection: str | None = None
 
 
 def safe_display_path(path: str | os.PathLike[str] | None) -> str:
@@ -68,16 +85,23 @@ def safe_display_path(path: str | os.PathLike[str] | None) -> str:
 
 
 def _require_model_type(model_type: str) -> str:
-    if model_type == AVATAR_V15:
+    if model_type in SUPPORTED_MODEL_TYPES:
         return model_type
     if model_type == AVATAR_V10:
         raise ValueError(
             "Avatar v1.0 is not supported by this ComfyUI contract yet; "
-            "select Avatar v1.5 model assets."
+            "select Avatar v1.5 or Avatar v1.6 model assets."
         )
-    raise ValueError(
-        f"Unsupported model_type '{model_type}'. Expected '{AVATAR_V15}'."
-    )
+    expected = ", ".join(f"'{supported}'" for supported in SUPPORTED_MODEL_TYPES)
+    raise ValueError(f"Unsupported model_type '{model_type}'. Expected one of: {expected}.")
+
+
+def pipeline_model_type(model_type: str) -> str:
+    """Return the model family the embedded Avatar pipeline must be built and run with for a plugin model type."""
+    # CRITICAL: never pass the plugin model type to the embedded pipeline. It routes on the literals "avatar-v1.0" and
+    # "avatar-v1.5" only, so an unknown value such as "avatar-v1.6" silently selects the Avatar v1.0 branches (wrong
+    # audio processing and sampling) without raising. Avatar 1.6 must be mapped to the "avatar-v1.5" family here.
+    return PIPELINE_MODEL_FAMILY[_require_model_type(model_type)]
 
 
 def _require_file(path: str | None, label: str) -> str:
@@ -147,8 +171,9 @@ def normalize_sampling_parameters(
             f"{AVATAR_MIN_GUIDANCE_SCALE} and {AVATAR_MAX_GUIDANCE_SCALE}."
         )
 
-    if model_type == AVATAR_V15 and use_distill:
-        # CRITICAL: official Avatar 1.5 DMD/distill scripts force 8 steps and CFG 1.0.
+    if model_type in SUPPORTED_MODEL_TYPES and use_distill:
+        # CRITICAL: official Avatar 1.5 DMD/distill scripts force 8 steps and CFG 1.0. Avatar 1.6 runs through the
+        # same pipeline family (see pipeline_model_type), so it takes the same forced values.
         return (
             OFFICIAL_V15_DISTILL_STEPS,
             OFFICIAL_V15_DISTILL_TEXT_CFG,
@@ -169,18 +194,21 @@ def resolve_avatar_model_contract(
     checkpoint_source: str = SINGLE_FILE_SAFETENSORS,
     official_checkpoint_path: str | None = None,
 ) -> AvatarModelContract:
-    if checkpoint_source == OFFICIAL_INT8_SHARDED:
+    if is_int8_checkpoint_source(checkpoint_source):
         use_int8 = True
-    if checkpoint_source == OFFICIAL_SHARDED and use_int8:
+    if checkpoint_source in (OFFICIAL_SHARDED, OFFICIAL_V16_SHARDED) and use_int8:
         raise ValueError("Official non-INT8 sharded mode cannot be combined with use_int8.")
-    if use_int8 and model_type != AVATAR_V15:
-        raise ValueError("INT8 inference is only supported for Avatar v1.5.")
+    if use_int8 and model_type not in SUPPORTED_MODEL_TYPES:
+        raise ValueError("INT8 inference is only supported for Avatar v1.5 and v1.6.")
 
     resolved_model_type = _require_model_type(model_type)
     checkpoint_spec = None
     if checkpoint_source == SINGLE_FILE_SAFETENSORS:
+        # Avatar 1.6 has no single-file mode; refuse it here, before the Avatar 1.5 single-file checks.
+        require_model_type_for_source(checkpoint_source, resolved_model_type)
         model_format = detect_dit_format(model_path)
-    elif checkpoint_source in (OFFICIAL_SHARDED, OFFICIAL_INT8_SHARDED):
+    elif checkpoint_source in OFFICIAL_CHECKPOINT_SOURCES:
+        # The source and the model type must agree; validate_checkpoint_source fails closed on a mismatch.
         checkpoint_spec = validate_checkpoint_source(
             checkpoint_source,
             official_checkpoint_path,
@@ -190,6 +218,7 @@ def resolve_avatar_model_contract(
     else:
         raise ValueError(f"Unsupported checkpoint source: {checkpoint_source}")
 
+    is_avatar_v16 = resolved_model_type == AVATAR_V16
     if resolved_model_type == AVATAR_V15 and not distill_checkpoint_path:
         raise FileNotFoundError(
             "Avatar v1.5 requires a distill LoRA checkpoint "
@@ -209,7 +238,17 @@ def resolve_avatar_model_contract(
         else None
     )
     resolved_vae_path = _require_file(vae_path, "VAE model")
-    resolved_lora_path = _require_file(distill_checkpoint_path, "Avatar v1.5 distill LoRA")
+    resolved_opsd_path: str | None = None
+    ignored_lora_selection: str | None = None
+    if is_avatar_v16:
+        # Avatar 1.6 takes both LoRAs from the checkpoint root; a LoRA selected in the node is never loaded.
+        resolved_lora_path = _require_file(checkpoint_spec.dmd_lora_path, "Avatar v1.6 DMD LoRA")
+        resolved_opsd_path = _require_file(checkpoint_spec.opsd_lora_path, "Avatar v1.6 OPSD LoRA")
+        validate_lora_pair_compatibility(resolved_lora_path, resolved_opsd_path)
+        if distill_checkpoint_path and os.fspath(distill_checkpoint_path) != "none":
+            ignored_lora_selection = safe_display_path(distill_checkpoint_path)
+    else:
+        resolved_lora_path = _require_file(distill_checkpoint_path, "Avatar v1.5 distill LoRA")
 
     _require_dir(metadata_root, "embedded LongCat metadata")
     _require_dir(tokenizer_dir, "tokenizer metadata")
@@ -262,6 +301,18 @@ def resolve_avatar_model_contract(
         checkpoint_subfolder=checkpoint_spec.subfolder if checkpoint_spec is not None else None,
         checkpoint_index_path=checkpoint_spec.index_path if checkpoint_spec is not None else None,
         checkpoint_shard_paths=checkpoint_spec.shard_paths if checkpoint_spec is not None else (),
+        opsd_checkpoint_path=resolved_opsd_path,
+        ignored_lora_selection=ignored_lora_selection,
+    )
+
+
+def describe_ignored_lora_selection(contract: AvatarModelContract) -> str | None:
+    """Return a one-line, public-safe note when a LoRA selected in the node is not used, else ``None``."""
+    if contract.ignored_lora_selection is None:
+        return None
+    return (
+        f"Avatar 1.6 uses the DMD and OPSD LoRAs from the checkpoint (loraA, loraB); "
+        f"the selected LoRA '{contract.ignored_lora_selection}' is ignored."
     )
 
 
