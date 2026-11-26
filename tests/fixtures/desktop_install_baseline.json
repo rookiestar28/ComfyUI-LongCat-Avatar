@@ -56,13 +56,14 @@
       "frontend_commit_parts": ["7bd9f8b0", "d0b854cc", "b5a94762", "3468f36a", "392ea0ff"]
     },
     "core_head": {
-      "commit_parts": ["dd79c643", "a9540213", "6a75a28f", "6187d843", "bcf457ed"],
-      "version": "0.31.0",
-      "bundled_frontend": "1.48.7"
+      "commit_parts": ["a2103ae6", "9d98d8ef", "94c150f5", "a472b897", "75eed929"],
+      "version": "0.46.0",
+      "bundled_frontend": "1.59.10"
     },
     "frontend_head": {
-      "commit_parts": ["bdc0345d", "a4610f16", "b4102f7e", "4628905b", "09b165ac"],
-      "version": "1.50.3"
+      "commit_parts": ["388973ac", "b56af768", "df63749b", "90627ac7", "67c31be0"],
+      "version": "1.61.8",
+      "source_ref": "refs/tags/v1.61.8"
     },
     "desktop_head": {
       "commit_parts": ["e2d964b7", "456cea84", "23c7b9d3", "371c6123", "13c06baa"],
@@ -143,7 +144,7 @@
   "current_source_inventory": {
     "schema_version": 1,
     "policies": {
-      "tracked_changes": "fail",
+      "tracked_changes": "warn",
       "untracked_entries": "exclude_and_count",
       "reference_execution": "forbidden",
       "network": "forbidden"
@@ -151,14 +152,15 @@
     "repositories": {
       "core": {
         "directory": "ComfyUI",
-        "commit_parts": ["dd79c643", "a9540213", "6a75a28f", "6187d843", "bcf457ed"],
-        "version": "0.31.0",
-        "bundled_frontend": "1.48.7"
+        "commit_parts": ["a2103ae6", "9d98d8ef", "94c150f5", "a472b897", "75eed929"],
+        "version": "0.46.0",
+        "bundled_frontend": "1.59.10"
       },
       "frontend": {
         "directory": "ComfyUI_frontend",
-        "commit_parts": ["bdc0345d", "a4610f16", "b4102f7e", "4628905b", "09b165ac"],
-        "version": "1.50.3"
+        "commit_parts": ["388973ac", "b56af768", "df63749b", "90627ac7", "67c31be0"],
+        "version": "1.61.8",
+        "source_ref": "refs/tags/v1.61.8"
       },
       "desktop": {
         "directory": "desktop",

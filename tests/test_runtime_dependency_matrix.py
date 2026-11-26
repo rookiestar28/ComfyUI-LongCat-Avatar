@@ -48,6 +48,20 @@ def load_matrix(test_case):
 
 
 class RuntimeDependencyMatrixTests(unittest.TestCase):
+    def test_current_core_source_does_not_declare_torchaudio(self):
+        matrix = load_matrix(self)
+
+        self.assertEqual(matrix["python_constraint"], ">=3.10,<3.14")
+        self.assertEqual(
+            matrix.get("current_core_source"),
+            {
+                "version": "0.46.0",
+                "commit_parts": ["a2103ae6", "9d98d8ef", "94c150f5", "a472b897", "75eed929"],
+                "source_file": "requirements.txt",
+                "torchaudio_direct_requirement": False,
+            },
+        )
+
     def test_matrix_records_only_final_evidence_backed_decisions(self):
         matrix = load_matrix(self)
 

@@ -22,6 +22,7 @@ SCHEMA_FIELDS = (
     "output_node",
     "has_intermediate_output",
 )
+OPTIONAL_SCHEMA_FIELDS = ("search_aliases", "essentials_category", "price_badge")
 
 
 def _serialized_input_types(actual_schema, expected_order):
@@ -83,6 +84,13 @@ def evaluate_release(object_info, node_list, workflow, *, contract=None, extensi
                 continue
             for field in SCHEMA_FIELDS:
                 if actual_schema.get(field) != expected_schema.get(field):
+                    schema_mismatches.append(f"{node_id}:{field}")
+            for field in OPTIONAL_SCHEMA_FIELDS:
+                if field in expected_schema and (
+                    field not in actual_schema
+                    or type(actual_schema[field]) is not type(expected_schema[field])
+                    or actual_schema[field] != expected_schema[field]
+                ):
                     schema_mismatches.append(f"{node_id}:{field}")
             if _serialized_input_types(actual_schema, expected_schema["input_order"]) != expected_schema["input_type"]:
                 schema_mismatches.append(f"{node_id}:input_type")

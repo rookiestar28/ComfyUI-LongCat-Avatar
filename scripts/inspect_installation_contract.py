@@ -20,7 +20,6 @@ HOST_SUPPLIED_IMPORTS = {
     "psutil",
     "server",
     "torch",
-    "torchaudio",
     "torchvision",
     "yaml",
 }

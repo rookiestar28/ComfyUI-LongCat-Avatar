@@ -2,6 +2,12 @@
   "schema_version": 1,
   "tested_on": "2026-08-08",
   "python_constraint": ">=3.10,<3.14",
+  "current_core_source": {
+    "version": "0.46.0",
+    "commit_parts": ["a2103ae6", "9d98d8ef", "94c150f5", "a472b897", "75eed929"],
+    "source_file": "requirements.txt",
+    "torchaudio_direct_requirement": false
+  },
   "policies": {
     "installation": "binary_wheels_only",
     "reference_execution": "forbidden",

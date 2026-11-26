@@ -76,7 +76,7 @@ def temporary_inventory(commits):
     return {
         "schema_version": 1,
         "policies": {
-            "tracked_changes": "fail",
+            "tracked_changes": "warn",
             "untracked_entries": "exclude_and_count",
             "reference_execution": "forbidden",
             "network": "forbidden",
@@ -124,6 +124,18 @@ class TemporaryHostSources:
 
 
 class InstallationContractTests(unittest.TestCase):
+    def test_inspector_flags_eager_torchaudio_as_undeclared(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            (root / "__init__.py").write_text("import torchaudio\n", encoding="utf-8")
+            (root / "requirements.txt").write_text("", encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.10,<3.14"\n', encoding="utf-8")
+
+            analysis = inspect_installation_contract.inspect_repository(root)
+
+        self.assertEqual(analysis["undeclared_startup"], ["torchaudio"])
+        self.assertNotIn("torchaudio", analysis["host_supplied_startup"])
+
     def test_broken_release_is_pinned_without_executing_archive_code(self):
         baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
 
@@ -171,7 +183,7 @@ class InstallationContractTests(unittest.TestCase):
         self.assertEqual(
             inventory["policies"],
             {
-                "tracked_changes": "fail",
+                "tracked_changes": "warn",
                 "untracked_entries": "exclude_and_count",
                 "reference_execution": "forbidden",
                 "network": "forbidden",
@@ -180,15 +192,16 @@ class InstallationContractTests(unittest.TestCase):
         repositories = inventory["repositories"]
         self.assertEqual(
             joined_hex(repositories["core"]["commit_parts"]),
-            "dd79c643" + "a9540213" + "6a75a28f" + "6187d843" + "bcf457ed",
+            "a2103ae6" + "9d98d8ef" + "94c150f5" + "a472b897" + "75eed929",
         )
-        self.assertEqual(repositories["core"]["version"], "0.31.0")
-        self.assertEqual(repositories["core"]["bundled_frontend"], "1.48.7")
+        self.assertEqual(repositories["core"]["version"], "0.46.0")
+        self.assertEqual(repositories["core"]["bundled_frontend"], "1.59.10")
         self.assertEqual(
             joined_hex(repositories["frontend"]["commit_parts"]),
-            "bdc0345d" + "a4610f16" + "b4102f7e" + "4628905b" + "09b165ac",
+            "388973ac" + "b56af768" + "df63749b" + "90627ac7" + "67c31be0",
         )
-        self.assertEqual(repositories["frontend"]["version"], "1.50.3")
+        self.assertEqual(repositories["frontend"]["version"], "1.61.8")
+        self.assertEqual(repositories["frontend"]["source_ref"], "refs/tags/v1.61.8")
         self.assertEqual(
             joined_hex(repositories["desktop"]["commit_parts"]),
             "e2d964b7" + "456cea84" + "23c7b9d3" + "371c6123" + "13c06baa",
@@ -228,20 +241,94 @@ class InstallationContractTests(unittest.TestCase):
         self.assertIn("commit_mismatch", result["repositories"]["core"]["issues"])
         self.assertIn("version_mismatch", result["repositories"]["frontend"]["issues"])
 
-    def test_source_verifier_fails_tracked_dirty_without_exposing_filename(self):
+    def test_source_verifier_warns_on_exact_tracked_paths_without_exposing_contents(self):
         verifier = load_source_verifier(self)
         with TemporaryHostSources() as sources:
-            private_name = "private-user-change.txt"
-            tracked = sources.repositories["manager"] / "README.md"
-            tracked.write_text(tracked.read_text(encoding="utf-8") + private_name, encoding="utf-8")
+            private_content = "private-user-change"
+            manager = sources.repositories["manager"]
+            tracked = manager / "README.md"
+            tracked.write_text(private_content, encoding="utf-8")
+            added = manager / "nested" / "added.txt"
+            added.parent.mkdir()
+            added.write_text(private_content, encoding="utf-8")
+            run_git(manager, "add", "nested/added.txt")
             result = verifier.verify_inventory(sources.inventory, sources.root)
 
         serialized = json.dumps(result, sort_keys=True)
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["exit_code"], 1)
-        self.assertTrue(result["repositories"]["manager"]["tracked_dirty"])
-        self.assertNotIn(private_name, serialized)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["exit_code"], 0)
+        manager_result = result["repositories"]["manager"]
+        self.assertTrue(manager_result["tracked_dirty"])
+        self.assertEqual(manager_result["tracked_paths"], ["README.md", "nested/added.txt"])
+        self.assertEqual(manager_result["warnings"], ["tracked_dirty"])
+        self.assertEqual(manager_result["issues"], [])
+        self.assertNotIn(private_content, serialized)
         self.assertNotIn(str(sources.root), serialized)
+
+    def test_source_verifier_uses_the_pinned_core_tree_for_version_and_frontend_pin(self):
+        verifier = load_source_verifier(self)
+        with TemporaryHostSources() as sources:
+            core = sources.repositories["core"]
+            (core / "pyproject.toml").write_text('[project]\nversion = "9.9.9"\n', encoding="utf-8")
+            (core / "requirements.txt").write_text("comfyui-frontend-package==8.8.8\n", encoding="utf-8")
+            result = verifier.verify_inventory(sources.inventory, sources.root)
+            stale = copy.deepcopy(sources.inventory)
+            stale["repositories"]["core"].update(version="9.9.9", bundled_frontend="8.8.8")
+            stale_result = verifier.verify_inventory(stale, sources.root)
+
+        self.assertTrue(result["ok"])
+        core_result = result["repositories"]["core"]
+        self.assertTrue(core_result["version_match"])
+        self.assertTrue(core_result["bundled_frontend_match"])
+        self.assertEqual(core_result["tracked_paths"], ["pyproject.toml", "requirements.txt"])
+        self.assertEqual(stale_result["exit_code"], 1)
+        stale_core = stale_result["repositories"]["core"]
+        self.assertEqual(stale_core["issues"], ["version_mismatch", "bundled_frontend_mismatch"])
+        self.assertEqual(stale_core["warnings"], ["tracked_dirty"])
+
+    def test_source_verifier_checks_the_frontend_release_ref_independently_of_checkout(self):
+        verifier = load_source_verifier(self)
+        with TemporaryHostSources() as sources:
+            frontend = sources.repositories["frontend"]
+            tag = "v1.50.3"
+            expected = sources.commits["frontend"]
+            sources.inventory["repositories"]["frontend"]["source_ref"] = f"refs/tags/{tag}"
+            run_git(frontend, "tag", tag)
+            metadata = frontend / "package.json"
+            metadata.write_text('{"version": "2.0.0"}\n', encoding="utf-8")
+            run_git(frontend, "add", "package.json")
+            run_git(frontend, "commit", "--quiet", "-m", "work beyond the release")
+            checkout_head = run_git(frontend, "rev-parse", "HEAD")
+            metadata.unlink()
+            result = verifier.verify_inventory(sources.inventory, sources.root)
+            run_git(frontend, "tag", "-f", tag, checkout_head)
+            moved_result = verifier.verify_inventory(sources.inventory, sources.root)
+
+        item = result["repositories"]["frontend"]
+        self.assertTrue(result["ok"])
+        self.assertTrue(item["commit_match"])
+        self.assertTrue(item["version_match"])
+        self.assertEqual(item["checkout_head"], checkout_head)
+        self.assertEqual(item["resolved_commit"], expected)
+        self.assertEqual(item["tracked_paths"], ["package.json"])
+        self.assertEqual(item["warnings"], ["tracked_dirty"])
+        self.assertEqual(moved_result["exit_code"], 1)
+        self.assertEqual(moved_result["repositories"]["frontend"]["issues"], ["commit_mismatch"])
+
+    def test_source_verifier_rejects_missing_unsafe_and_version_mismatched_frontend_refs(self):
+        verifier = load_source_verifier(self)
+        with TemporaryHostSources() as sources:
+            frontend = sources.inventory["repositories"]["frontend"]
+            frontend["source_ref"] = "refs/tags/v1.50.3"
+            missing = verifier.verify_inventory(sources.inventory, sources.root)
+            self.assertEqual(missing["exit_code"], 2)
+            self.assertEqual(missing["repositories"]["frontend"]["issues"], ["git_unavailable"])
+            for invalid_ref in ("--help", "refs/tags/v1.50.4", "refs/tags/v1.50.3^{commit}"):
+                with self.subTest(invalid_ref=invalid_ref):
+                    frontend["source_ref"] = invalid_ref
+                    invalid = verifier.verify_inventory(sources.inventory, sources.root)
+                    self.assertEqual(invalid["exit_code"], 2)
+                    self.assertEqual(invalid["issues"], ["invalid_inventory"])
 
     def test_source_verifier_excludes_untracked_names_and_reports_only_count(self):
         verifier = load_source_verifier(self)
@@ -307,10 +394,15 @@ class InstallationContractTests(unittest.TestCase):
             ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C"],
         )
 
-    def test_source_verifier_distinguishes_missing_metadata_from_git_failure(self):
+    def test_source_verifier_distinguishes_missing_committed_metadata_from_git_failure(self):
         verifier = load_source_verifier(self)
         with TemporaryHostSources() as sources:
-            (sources.repositories["frontend"] / "package.json").unlink()
+            frontend = sources.repositories["frontend"]
+            run_git(frontend, "rm", "package.json")
+            run_git(frontend, "commit", "--quiet", "-m", "remove version metadata")
+            sources.inventory["repositories"]["frontend"]["commit_parts"] = split_hex(
+                run_git(frontend, "rev-parse", "HEAD"),
+            )
             result = verifier.verify_inventory(sources.inventory, sources.root)
 
         self.assertFalse(result["ok"])

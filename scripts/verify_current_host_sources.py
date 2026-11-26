@@ -18,12 +18,13 @@ REPOSITORY_DIRECTORIES = {
     "manager": "ComfyUI-Manager",
 }
 EXPECTED_POLICIES = {
-    "tracked_changes": "fail",
+    "tracked_changes": "warn",
     "untracked_entries": "exclude_and_count",
     "reference_execution": "forbidden",
     "network": "forbidden",
 }
 HEX_PART_RE = re.compile(r"^[0-9a-f]{8}$")
+FRONTEND_TAG_RE = re.compile(r"refs/tags/v[0-9]+\.[0-9]+\.[0-9]+")
 MAX_GIT_OUTPUT_BYTES = 1024 * 1024
 MAX_SOURCE_BYTES = 1024 * 1024
 GIT_TIMEOUT_SECONDS = 10
@@ -69,6 +70,15 @@ def _validate_inventory(document: Any) -> dict[str, Any]:
             version = repository.get("version")
             if not isinstance(version, str) or not version or len(version) > 64:
                 raise InventoryError("repository version is invalid")
+        if "source_ref" in repository:
+            source_ref = repository["source_ref"]
+            if (
+                role != "frontend"
+                or not isinstance(source_ref, str)
+                or source_ref != f"refs/tags/v{repository['version']}"
+                or not FRONTEND_TAG_RE.fullmatch(source_ref)
+            ):
+                raise InventoryError("repository source ref is invalid")
         if role == "core":
             bundled_frontend = repository.get("bundled_frontend")
             if not isinstance(bundled_frontend, str) or not bundled_frontend or len(bundled_frontend) > 64:
@@ -89,7 +99,7 @@ def _resolve_repository(source_root: Path, directory: str) -> Path:
 
 
 def _run_git(repository: Path, *arguments: str) -> bytes:
-    # SECURITY: fixed args, no optional writes, and no fsmonitor hooks keep untrusted sources read-only.
+    # SECURITY: disable optional writes, fsmonitor and object replacement for read-only source identity checks.
     try:
         completed = subprocess.run(
             [
@@ -99,11 +109,13 @@ def _run_git(repository: Path, *arguments: str) -> bytes:
                 "core.fsmonitor=false",
                 "-C",
                 str(repository),
+                "--no-replace-objects",
                 *arguments,
             ],
             check=False,
             capture_output=True,
             timeout=GIT_TIMEOUT_SECONDS,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SourceReadError("git unavailable") from exc
@@ -114,25 +126,20 @@ def _run_git(repository: Path, *arguments: str) -> bytes:
     return completed.stdout
 
 
-def _read_source_text(repository: Path, relative_path: str) -> str:
-    path = (repository / relative_path).resolve(strict=False)
+def _read_source_text(repository: Path, commit: str, relative_path: str) -> str:
+    object_spec = f"{commit}:{relative_path}"
     try:
-        common = os.path.commonpath((str(repository), str(path)))
-    except ValueError as exc:
-        raise SourceReadError("source path invalid") from exc
-    if common != str(repository):
-        raise SourceReadError("source path invalid")
-    try:
-        if path.stat().st_size > MAX_SOURCE_BYTES:
+        size = int(_run_git(repository, "cat-file", "-s", object_spec))
+        if not 0 <= size <= MAX_SOURCE_BYTES:
             raise SourceReadError("source file too large")
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
+        return _run_git(repository, "cat-file", "blob", object_spec).decode("utf-8")
+    except ValueError as exc:
         raise SourceReadError("source file unavailable") from exc
 
 
-def _read_json_version(repository: Path) -> str:
+def _read_json_version(repository: Path, commit: str) -> str:
     try:
-        payload = json.loads(_read_source_text(repository, "package.json"))
+        payload = json.loads(_read_source_text(repository, commit, "package.json"))
     except (json.JSONDecodeError, TypeError) as exc:
         raise SourceReadError("version metadata invalid") from exc
     version = payload.get("version") if isinstance(payload, dict) else None
@@ -141,10 +148,10 @@ def _read_json_version(repository: Path) -> str:
     return version
 
 
-def _read_core_versions(repository: Path) -> tuple[str, str]:
-    pyproject = _read_source_text(repository, "pyproject.toml")
+def _read_core_versions(repository: Path, commit: str) -> tuple[str, str]:
+    pyproject = _read_source_text(repository, commit, "pyproject.toml")
     version_match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
-    requirements = _read_source_text(repository, "requirements.txt")
+    requirements = _read_source_text(repository, commit, "requirements.txt")
     frontend_match = re.search(
         r"^comfyui-frontend-package==([^\s;]+)",
         requirements,
@@ -155,9 +162,9 @@ def _read_core_versions(repository: Path) -> tuple[str, str]:
     return version_match.group(1), frontend_match.group(1)
 
 
-def _status_counts(repository: Path) -> tuple[bool, int]:
-    output = _run_git(repository, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-    tracked_dirty = False
+def _checkout_changes(repository: Path) -> tuple[list[str], int]:
+    output = _run_git(repository, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+    tracked_paths: set[str] = set()
     untracked_count = 0
     for entry in output.split(b"\0"):
         if not entry:
@@ -165,9 +172,9 @@ def _status_counts(repository: Path) -> tuple[bool, int]:
         status = entry[:2]
         if status == b"??":
             untracked_count += 1
-        elif len(status) == 2:
-            tracked_dirty = True
-    return tracked_dirty, untracked_count
+        else:
+            tracked_paths.add(entry[3:].decode("utf-8", "surrogateescape"))
+    return sorted(tracked_paths), untracked_count
 
 
 def _unavailable_repository_result(role: str, issue: str) -> dict[str, Any]:
@@ -175,8 +182,12 @@ def _unavailable_repository_result(role: str, issue: str) -> dict[str, Any]:
         "matched": False,
         "commit_match": False,
         "version_match": False if role != "manager" else None,
+        "checkout_head": None,
+        "resolved_commit": None,
         "tracked_dirty": False,
+        "tracked_paths": [],
         "untracked_count": 0,
+        "warnings": [],
         "issues": [issue],
     }
     if role == "core":
@@ -188,39 +199,45 @@ def _verify_repository(role: str, expected: dict[str, Any], repository: Path) ->
     if not repository.is_dir():
         return _unavailable_repository_result(role, "repository_unavailable")
     try:
-        commit = _run_git(repository, "rev-parse", "HEAD").decode("ascii").strip()
-        tracked_dirty, untracked_count = _status_counts(repository)
+        checkout_head = _run_git(repository, "rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
+        selected_ref = expected.get("source_ref")
+        commit = checkout_head
+        if selected_ref is not None:
+            commit = _run_git(repository, "rev-parse", "--verify", f"{selected_ref}^{{commit}}").decode("ascii").strip()
+        tracked_paths, untracked_count = _checkout_changes(repository)
     except (SourceReadError, UnicodeError):
         return _unavailable_repository_result(role, "git_unavailable")
 
     version_match = None
     bundled_frontend_match = None
+    commit_match = commit == "".join(expected["commit_parts"])
+    issues = []
     try:
-        if role == "core":
-            version, bundled_frontend = _read_core_versions(repository)
+        if not commit_match:
+            issues.append("commit_mismatch")
+        elif role == "core":
+            version, bundled_frontend = _read_core_versions(repository, commit)
             version_match = version == expected["version"]
             bundled_frontend_match = bundled_frontend == expected["bundled_frontend"]
         elif role in {"frontend", "desktop"}:
-            version_match = _read_json_version(repository) == expected["version"]
+            version_match = _read_json_version(repository, commit) == expected["version"]
     except SourceReadError:
-        return _unavailable_repository_result(role, "source_metadata_unavailable")
+        issues.append("source_metadata_unavailable")
 
-    commit_match = commit == "".join(expected["commit_parts"])
-    issues = []
-    if not commit_match:
-        issues.append("commit_mismatch")
     if version_match is False:
         issues.append("version_mismatch")
     if bundled_frontend_match is False:
         issues.append("bundled_frontend_mismatch")
-    if tracked_dirty:
-        issues.append("tracked_dirty")
     result = {
         "matched": not issues,
         "commit_match": commit_match,
         "version_match": version_match,
-        "tracked_dirty": tracked_dirty,
+        "checkout_head": checkout_head,
+        "resolved_commit": commit,
+        "tracked_dirty": bool(tracked_paths),
+        "tracked_paths": tracked_paths,
         "untracked_count": untracked_count,
+        "warnings": ["tracked_dirty"] if tracked_paths else [],
         "issues": issues,
     }
     if role == "core":

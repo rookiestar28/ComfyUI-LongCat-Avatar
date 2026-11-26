@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
   "core": {
-    "version": "0.31.0",
-    "commit_parts": ["dd79c643", "a9540213", "6a75a28f", "6187d843", "bcf457ed"]
+    "version": "0.46.0",
+    "commit_parts": ["a2103ae6", "9d98d8ef", "94c150f5", "a472b897", "75eed929"]
   },
   "package": {
     "python_module": "custom_nodes.ComfyUI-LongCat-Avatar",
     "extensions": [
       "/extensions/ComfyUI-LongCat-Avatar/longcat_audio_crop_preview.js",
-      "/extensions/ComfyUI-LongCat-Avatar/longcat_model_selector.js"
+      "/extensions/ComfyUI-LongCat-Avatar/longcat_model_selector.js",
+      "/extensions/ComfyUI-LongCat-Avatar/longcat_sampler_contract.js"
     ]
   },
   "nodes": {
@@ -17,16 +18,19 @@
       "category": "LongCat Avatar",
       "input_order": {
         "required": ["audio_encoder", "audio", "save_fps", "audio_type", "p_box"],
-        "optional": ["left_audio"]
+        "optional": ["left_audio", "model_version"]
       },
       "input_type": {
         "required": ["AUDIO_ENCODER", "AUDIO", "INT", "COMBO", "STRING"],
-        "optional": ["AUDIO"]
+        "optional": ["AUDIO", "COMBO"]
       },
       "output": ["CONDITIONING"],
       "output_name": ["au_cond"],
       "output_node": false,
-      "has_intermediate_output": false
+      "has_intermediate_output": false,
+      "search_aliases": null,
+      "essentials_category": null,
+      "price_badge": null
     },
     "LongCat_Video_SM_AudioCrop": {
       "display_name": "LongCat Avatar Audio Crop",
@@ -42,7 +46,10 @@
       "output": ["AUDIO"],
       "output_name": ["audio"],
       "output_node": false,
-      "has_intermediate_output": true
+      "has_intermediate_output": true,
+      "search_aliases": null,
+      "essentials_category": null,
+      "price_badge": null
     },
     "LongCat_Video_SM_AudioWindow": {
       "display_name": "LongCat Avatar Audio Window",
@@ -64,7 +71,10 @@
       "output": ["CONDITIONING"],
       "output_name": ["au_cond_window"],
       "output_node": false,
-      "has_intermediate_output": false
+      "has_intermediate_output": false,
+      "search_aliases": null,
+      "essentials_category": null,
+      "price_badge": null
     },
     "LongCat_Video_SM_Encode": {
       "display_name": "LongCat Avatar Text Encode",
@@ -86,7 +96,10 @@
       "output": ["CONDITIONING"],
       "output_name": ["te_cond"],
       "output_node": false,
-      "has_intermediate_output": false
+      "has_intermediate_output": false,
+      "search_aliases": null,
+      "essentials_category": null,
+      "price_badge": null
     },
     "LongCat_Video_SM_Model": {
       "display_name": "(auto)Load LongCat Avatar Model",
@@ -106,7 +119,10 @@
       "output": ["MODEL"],
       "output_name": ["model"],
       "output_node": false,
-      "has_intermediate_output": false
+      "has_intermediate_output": false,
+      "search_aliases": null,
+      "essentials_category": null,
+      "price_badge": null
     },
     "LongCat_Video_SM_Sampler": {
       "display_name": "LongCat Avatar Sampler",
@@ -116,7 +132,6 @@
           "model",
           "te_cond",
           "au_cond",
-          "image",
           "stage_1",
           "resolution",
           "seed",
@@ -128,16 +143,15 @@
           "block_num",
           "mux_audio_path",
           "offload_device",
-          "debug_mode",
-          "mux_audio"
-        ]
+          "debug_mode"
+        ],
+        "optional": ["image", "mux_audio", "lora_mix_steps", "lora_mix_alpha"]
       },
       "input_type": {
         "required": [
           "MODEL",
           "CONDITIONING",
           "CONDITIONING",
-          "IMAGE",
           "COMBO",
           "COMBO",
           "INT",
@@ -149,14 +163,17 @@
           "INT",
           "STRING",
           "COMBO",
-          "BOOLEAN",
-          "AUDIO"
-        ]
+          "BOOLEAN"
+        ],
+        "optional": ["IMAGE", "AUDIO", "INT", "FLOAT"]
       },
       "output": ["IMAGE", "STRING"],
       "output_name": ["image", "video_path"],
       "output_node": false,
-      "has_intermediate_output": false
+      "has_intermediate_output": false,
+      "search_aliases": null,
+      "essentials_category": null,
+      "price_badge": null
     },
     "LongCat_Video_SM_Vocal": {
       "display_name": "LongCat Avatar Vocal Extract",
@@ -170,7 +187,10 @@
       "output": ["AUDIO", "STRING"],
       "output_name": ["audio", "audio_path"],
       "output_node": false,
-      "has_intermediate_output": false
+      "has_intermediate_output": false,
+      "search_aliases": null,
+      "essentials_category": null,
+      "price_badge": null
     },
     "LongCat_Video_SM_VocalModel": {
       "display_name": "LongCat Avatar Vocal Model",
@@ -184,7 +204,10 @@
       "output": ["AUDIO_ENCODER"],
       "output_name": ["AUDIO_ENCODER"],
       "output_node": false,
-      "has_intermediate_output": false
+      "has_intermediate_output": false,
+      "search_aliases": null,
+      "essentials_category": null,
+      "price_badge": null
     },
     "LongCat_Video_SM_WhisperModel": {
       "display_name": "LongCat Avatar Whisper",
@@ -198,7 +221,10 @@
       "output": ["AUDIO_ENCODER"],
       "output_name": ["AUDIO_ENCODER"],
       "output_node": false,
-      "has_intermediate_output": false
+      "has_intermediate_output": false,
+      "search_aliases": null,
+      "essentials_category": null,
+      "price_badge": null
     }
   }
 }

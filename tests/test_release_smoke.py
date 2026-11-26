@@ -45,10 +45,68 @@ class ReleaseSmokeTests(unittest.TestCase):
         node_list = json.loads(NODE_LIST.read_text(encoding="utf-8"))
 
         self.assertEqual(contract["schema_version"], 1)
-        self.assertEqual(contract["core"]["version"], "0.31.0")
+        self.assertEqual(contract["core"]["version"], "0.46.0")
         self.assertEqual(set(contract["nodes"]), set(node_list))
         self.assertEqual(len(contract["nodes"]), 9)
         self.assertTrue(verify_comfy_object_info._valid_contract(contract, node_list))
+
+    def test_current_contract_pins_preexisting_schema_transitions(self):
+        contract = load_current_contract()
+        audio = "/nodes/LongCat_Video_SM_Audio"
+        sampler = "/nodes/LongCat_Video_SM_Sampler"
+        extension_root = "/extensions/ComfyUI-LongCat-Avatar"
+        observed_fields = {
+            f"{audio}/input_order/optional": ["left_audio", "model_version"],
+            f"{audio}/input_type/optional": ["AUDIO", "COMBO"],
+            f"{sampler}/input_order/required": [
+                "model", "te_cond", "au_cond", "stage_1", "resolution", "seed", "steps",
+                "text_guidance_scale", "audio_guidance_scale", "ref_img_index", "mask_frame_range",
+                "block_num", "mux_audio_path", "offload_device", "debug_mode",
+            ],
+            f"{sampler}/input_type/required": [
+                "MODEL", "CONDITIONING", "CONDITIONING", "COMBO", "COMBO", "INT", "INT", "FLOAT",
+                "FLOAT", "INT", "INT", "INT", "STRING", "COMBO", "BOOLEAN",
+            ],
+            f"{sampler}/input_order/optional": ["image", "mux_audio", "lora_mix_steps", "lora_mix_alpha"],
+            f"{sampler}/input_type/optional": ["IMAGE", "AUDIO", "INT", "FLOAT"],
+            "/package/extensions": [
+                f"{extension_root}/longcat_audio_crop_preview.js",
+                f"{extension_root}/longcat_model_selector.js",
+                f"{extension_root}/longcat_sampler_contract.js",
+            ],
+        }
+        for pointer, expected in observed_fields.items():
+            with self.subTest(pointer=pointer):
+                observed = contract
+                for field in pointer.split("/")[1:]:
+                    observed = observed.get(field)
+                self.assertEqual(observed, expected)
+
+    def test_current_contract_compares_optional_metadata_only_when_pinned(self):
+        contract = load_current_contract()
+        node_id = "LongCat_Video_SM_Audio"
+        node_schema = contract["nodes"][node_id]
+        node_schema["search_aliases"] = None
+        node_schema.pop("essentials_category", None)
+        object_info = exact_object_info(contract)
+        actual_node = object_info[node_id].copy()
+        actual_node.pop("search_aliases")
+        actual_node["essentials_category"] = "Audio"
+
+        mismatch = [f"{node_id}:search_aliases"]
+        for metadata, expected in (({"search_aliases": None}, []), ({"search_aliases": ["Audio"]}, mismatch), ({}, mismatch)):
+            with self.subTest(metadata=metadata):
+                object_info[node_id] = {**actual_node, **metadata}
+                result = verify_comfy_object_info.evaluate_release(
+                    object_info,
+                    contract["nodes"],
+                    {"nodes": []},
+                    contract=contract,
+                    extensions=contract["package"]["extensions"],
+                    system_stats={"system": {"comfyui_version": contract["core"]["version"]}},
+                )
+                self.assertEqual(result["schema_mismatches"], expected)
+                self.assertEqual(result["ok"], not expected)
 
     def test_loopback_reader_rejects_oversized_response(self):
         class OversizedResponse:

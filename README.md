@@ -15,6 +15,14 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
+<summary><strong>ComfyUI compatibility checks</strong></summary>
+
+- Updated the node and example workflow checks for ComfyUI Core 0.46.0 and its bundled frontend.
+
+</details>
+
+<details>
+
 <summary><strong>Model weight selector</strong></summary>
 
 - The Model node's weight menu expands to show all five options when opened at the tested node size.
@@ -70,7 +78,9 @@ A macOS inference branch, `macOS-MLX`, is available for Apple Silicon MLX testin
 
 ## Validated Compatibility
 
-Historical install/workflow checks remain verified on ComfyUI Core 0.22.3 / Frontend 1.43.18 and Core 0.27.1 / Frontend 1.45.20. On 2026-08-09, the current contract was also validated on Core 0.31.0 with its bundled Frontend 1.48.7 and the tracked Frontend 1.50.3. That current-host scope covers startup, node-schema, workflow, and browser behavior; it is not a model-generation or performance claim.
+Historical install and workflow checks cover ComfyUI Core 0.22.3 / Frontend 1.43.18 and Core 0.27.1 / Frontend 1.45.20. The 2026-08-09 checks on Core 0.31.0 with Frontend 1.48.7 and 1.50.3 covered startup, node schemas, workflows, and browser behavior.
+
+On 2026-11-27, a Windows CPU host running Core 0.46.0 with its bundled Frontend 1.59.10 verified registration and schemas for all nine LongCat nodes and checked the LongCat node references in both example workflows. The generation results below come from separate GPU runs.
 
 Windows dependency/startup cells passed on Python 3.12.13 and Python 3.13.9. CUDA validation was limited to startup, node registration, and a tiny allocation on the tested host; it did not load a LongCat checkpoint or measure generation. Optional FlashAttention, xFormers, and SageAttention installations remain host-specific and were not added to the default dependency set.
 
