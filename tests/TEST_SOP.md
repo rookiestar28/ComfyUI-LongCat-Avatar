@@ -191,6 +191,15 @@ Performance/memory changes:
 $REPO_PYTHON -m unittest tests.test_performance_contract tests.test_model_contract
 ```
 
+Attention backend changes:
+
+```bash
+$REPO_PYTHON -m unittest tests.test_attention_contract tests.test_node_schema_contract
+$TORCH_PYTHON -m unittest tests.test_ck_int8_attention
+```
+
+`$TORCH_PYTHON` is the Python environment that launches ComfyUI, with its CUDA PyTorch build. The repository test environment does not install `torch`, so torch-dependent tests skip there.
+
 ## 6. Full Repository Gate
 
 Run the full gate for every non-documentation implementation item before acceptance:
@@ -202,6 +211,12 @@ git diff --check
 pre-commit run detect-secrets --all-files
 pre-commit run --all-files --show-diff-on-failure
 git status --short --ignored
+```
+
+Because `unittest discover` in the repository environment skips torch-dependent tests, also run them with `$TORCH_PYTHON` and record their run and skip counts:
+
+```bash
+$TORCH_PYTHON -m unittest tests.test_ck_int8_attention tests.test_lora_mix_sampling_contract tests.test_performance_contract tests.test_quantization_source_contract tests.test_avatar_v16_workflow_contract tests.test_lora_mix_contract tests.test_host_memory_bridge_device_contract
 ```
 
 For frontend interaction work, also run the browser E2E gate after the backend tests and before acceptance:

@@ -15,29 +15,22 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
-<summary><strong>Prebuilt CUDA INT8 attention for Avatar</strong></summary>
-
-- Select `comfy_kitchen_int8` in the Model node to use prebuilt INT8 self and audio attention on supported NVIDIA CUDA hardware. Text attention uses PyTorch SDPA, which also handles fallback when the optional kernel is unavailable.
-- On a Windows RTX PRO 6000 Blackwell host, this mode completed single-audio generation with Avatar 1.6 INT8 in one segment and Avatar 1.5 INT8 in two segments.
-
-</details>
-
-<details>
-
-<summary><strong>Avatar 1.6 support, with a live-run observation on a CUDA host</strong></summary>
+<summary><strong>Avatar 1.6 support and prebuilt INT8 attention in 0.5.0</strong></summary>
 
 - Added Avatar 1.6 as a second supported model version. The model node has two new weight modes, `official_v16_sharded` and `official_v16_int8_sharded`, with selector cards, a pinned and bounded automatic download of the official Avatar 1.6 checkpoint, and the official DMD and OPSD LoRA pair loaded automatically from the checkpoint, so no separate LoRA file is needed. Existing Avatar 1.5 workflows and their saved values keep working unchanged.
 - Added the per-step LoRA mix of Avatar 1.6 to the Sampler: `lora_mix_steps` (default 4) and `lora_mix_alpha` (default 1.0). Both are ignored for Avatar 1.5. While a mix is active, a continuation does not use the KV cache, so videos with several segments take longer.
 - `LongCat Avatar Audio Encode` has a new `model_version` input (default `avatar-v1.5`), because Avatar 1.6 prepares its audio differently. The Sampler stops with a message that names the fix when the audio was encoded for the other version.
 - Resident ComfyUI models are now unloaded when LongCat needs the memory, and reload when they are used again. Before, the memory request never matched a resident model.
 - Added the Avatar 1.6 example workflow (`example_workflows/longcat-avatar1.6.json`, INT8, with `mask_frame_range` 0). The release-archive audit, the Registry metadata validation, and the browser tests now cover it and the new controls.
-- Observed generation on a CUDA host (2026-11-26, Windows, ComfyUI Core 0.46.0, one NVIDIA RTX PRO 6000 Blackwell GPU): Avatar 1.6 INT8 single audio completed with one and with two segments, and Avatar 1.5 INT8 single audio completed with one and with two segments. Every one of these runs used `attention_mode=sdpa`. Generation with `sageattn`, the value saved in both example workflows, was not verified on that host. Avatar 1.6 BF16 generation, two-speaker and 720p generation with Avatar 1.6, and macOS or MLX with Avatar 1.6 were not run.
+- Added the opt-in `comfy_kitchen_int8` attention mode. It runs Avatar self and audio attention on the prebuilt INT8 kernel of comfy-kitchen on supported NVIDIA CUDA hardware; on the tested Windows host it built no Triton code at run time. Text attention stays on PyTorch SDPA, and the mode falls back to SDPA with one warning per reason when the kernel is unavailable. `auto` and the other modes behave as before.
+- Observed generation on a CUDA host (2026-11-26, Windows, ComfyUI Core 0.46.0, one NVIDIA RTX PRO 6000 Blackwell GPU): Avatar 1.6 INT8 and Avatar 1.5 INT8 single audio completed with one and with two segments using `attention_mode=sdpa`. With `comfy_kitchen_int8`, Avatar 1.6 INT8 completed one segment and Avatar 1.5 INT8 two segments, and the denoising loop of a segment took about 63 to 69 s instead of about 100 to 111 s with `sdpa`, at the same peak GPU memory. These are completion checks and timings on that one host, not a lip-sync, identity, or image-quality claim.
+- Not verified on that host: generation with `sageattn` (the value saved in both example workflows), Avatar 1.6 BF16 generation, two-speaker and 720p generation with Avatar 1.6, and macOS or MLX with Avatar 1.6.
 
 </details>
 
 <details>
 
-<summary><strong>Current ComfyUI compatibility and runtime reliability update</strong></summary>
+<summary><strong>Current ComfyUI compatibility and runtime reliability update in 0.3.0</strong></summary>
 
 - Validated all nine nodes and the example workflow against current ComfyUI Core and both bundled and tracked frontend versions.
 - Hardened official sharded checkpoint loading with immutable source revisions plus index, shard, tensor-key, dtype, shape, and byte-total checks.
@@ -88,7 +81,7 @@ Each output had the frame count that the segment arithmetic expects, a non-const
 
 Every run in this table used `attention_mode=sdpa`. Both bundled example workflows save `sageattn`, and generation with `sageattn` was not verified on that host (SageAttention's Triton kernels build a small helper library the first time they run on Windows). Avatar 1.6 BF16 generation, two-speaker generation, 720p generation with Avatar 1.6, and macOS or MLX with Avatar 1.6 were not run.
 
-With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` completed Avatar 1.6 INT8 single-audio generation in one segment (75 frames at 25 fps) and Avatar 1.5 INT8 single-audio generation in two segments (150 frames at 25 fps). The Avatar 1.5 run used the continuation KV cache for the second segment. Both runs exercised the prebuilt kernel for self and audio attention and used SDPA for text attention. These completion and sanity checks leave lip-sync, identity, and image-quality stability unmeasured.
+With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` completed Avatar 1.6 INT8 single-audio generation in one segment (75 frames at 25 fps) and Avatar 1.5 INT8 single-audio generation in two segments (150 frames at 25 fps). The Avatar 1.5 run used the continuation KV cache for the second segment. Both runs exercised the prebuilt kernel for self and audio attention and used SDPA for text attention. With the same settings on that host, the denoising loop took 68.6 s for the Avatar 1.6 segment and 68.7 s and 62.9 s for the two Avatar 1.5 segments, against 111.1 s, 111.0 s, and 99.9 s with `sdpa`, and peak allocated GPU memory was unchanged. These completion and sanity checks leave lip-sync, identity, and image-quality stability unmeasured.
 
 ## Table of Contents
 
@@ -116,7 +109,7 @@ With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` co
 | Avatar 1.5 single audio `ai2v` | Supported |
 | Avatar 1.5 single audio `at2v` | Supported without an image connection; `ai2v` still requires an image |
 | Avatar 1.5 multi audio | Supported with `ai2v` only |
-| Avatar 1.6 single audio `ai2v` with INT8 weights (`official_v16_int8_sharded`) | Supported; completed with one and with two segments on a CUDA host (Windows, ComfyUI Core 0.46.0, `attention_mode=sdpa`), see [Validated Compatibility](#validated-compatibility) |
+| Avatar 1.6 single audio `ai2v` with INT8 weights (`official_v16_int8_sharded`) | Supported; completed with one and with two segments on a CUDA host (Windows, ComfyUI Core 0.46.0, `attention_mode=sdpa`), and with one segment using `comfy_kitchen_int8`, see [Validated Compatibility](#validated-compatibility) |
 | Avatar 1.6 single audio `ai2v` with BF16 weights (`official_v16_sharded`) | Implemented; generation was not run here |
 | Avatar 1.6 `at2v`, two-speaker, 720p, and macOS or MLX | Not claimed; not run |
 | 480p and 720p generation | Supported for Avatar 1.5; Avatar 1.6 was run at the example workflow's `480p` setting only |
@@ -125,7 +118,7 @@ With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` co
 | Official sharded DiT | Supported for Avatar 1.5 and Avatar 1.6 `base_model/` checkpoints |
 | Official sharded INT8 DiT | Supported for Avatar 1.5 and Avatar 1.6 `base_model_int8/` checkpoints |
 | Manifest-backed official weight download | Supported for known official Avatar 1.5 and Avatar 1.6 sharded DiT assets (Avatar 1.6 also includes `scheduler/` and the LoRA pair) and shared LongCat text encoder assets |
-| Selectable attention backends | Supported for `auto`, `sdpa`, `flash_attn_2`, `flash_attn_3`, `xformers`, `sageattn`, and `comfy_kitchen_int8`. The reserved `sageattn_3` option fails fast because LongCat varlen cross-attention wiring is incomplete. |
+| Selectable attention backends | Supported for `auto`, `sdpa`, `flash_attn_2`, `flash_attn_3`, `xformers`, `sageattn`, and `comfy_kitchen_int8` (NVIDIA CUDA only; it falls back to SDPA elsewhere). The reserved `sageattn_3` option fails fast because LongCat varlen cross-attention wiring is incomplete. |
 | GGUF DiT | Not supported yet |
 | Avatar 1.0 | Not supported by this ComfyUI contract |
 | CPU or MPS inference | Not supported for the CUDA-only model path |
@@ -176,7 +169,7 @@ Dependency groups:
 | File | Use When | Notes |
 | --- | --- | --- |
 | `requirements.txt` | Default node install | Required Python packages for model loading, audio encoding, vocal extraction, and sampling. |
-| `requirements-acceleration.txt` | You want optional attention acceleration | Documentation-only examples for FlashAttention, xFormers, and SageAttention. Do not install blindly; choose versions manually that match your ComfyUI PyTorch/CUDA stack. |
+| `requirements-acceleration.txt` | You want optional attention acceleration | Documentation-only examples for FlashAttention, xFormers, SageAttention, and comfy-kitchen. Do not install blindly; choose versions manually that match your ComfyUI PyTorch/CUDA stack. |
 
 ## Model Files
 

@@ -21,6 +21,8 @@ Intentionally not synced: the static `merge_lora` weight merge, the rotary and k
 
 Local bug fix in the embedded DiT: `LongCatVideoAvatarTransformer3DModel._create_multi_lora_forward` returns the original module output when all LoRAs of a module are inactive. Upstream builds the LoRA sum from the Python integer `0` and calls `.to(...)` on it, which raises when a mix step leaves a module without an active LoRA.
 
+Local addition in the embedded attention modules: the optional `comfy_kitchen_int8` dispatch has no upstream counterpart. It lives in `longcat_video/modules/attention_ops.py` and in the Avatar self-attention and audio cross-attention of `longcat_video/modules/avatar/attention.py`, with its flag passed through `longcat_video/modules/avatar/longcat_video_dit_avatar.py`. It stays off unless the Model node selects that mode, and text cross-attention keeps the upstream SDPA path.
+
 Local continuation rule in the two demo wrappers: continuation segments use the KV cache only when no LoRA mix is configured on the DiT (`use_kv_cache = mix_steps == 0` upstream).
 
 ## Embedded Source Boundary

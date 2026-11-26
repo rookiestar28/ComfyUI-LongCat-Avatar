@@ -7,3 +7,4 @@
 # flash-attn
 # xformers
 # SageAttention
+# comfy-kitchen  (attention_mode=comfy_kitchen_int8; ComfyUI Core 0.46.0 already pins it in its own requirements)
