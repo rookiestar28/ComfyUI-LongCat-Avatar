@@ -21,6 +21,7 @@ REQUIRED_TITLES = (
     "exposes the two LoRA mix widgets with their schema bounds and sends edits to the prompt",
     "round-trips the 1.6 workflow through serialize and load",
     "reads the saved 1.5 workflow on the new schema without shifting any value",
+    "selects and round-trips comfy-kitchen INT8 attention",
     "Crop Preview on the 1.6 workflow submits only its Core preview sink",
 )
 REQUIRED_SPEC_STRINGS = (
@@ -35,6 +36,7 @@ REQUIRED_SPEC_STRINGS = (
     "lora_mix_steps",
     "lora_mix_alpha",
     "mask_frame_range",
+    "comfy_kitchen_int8",
     "graphToPrompt",
     "loadGraphData",
     "partial_execution_targets",
@@ -66,7 +68,7 @@ class Avatar16BrowserSpecContractTests(unittest.TestCase):
         self.assertTrue(HELPER.is_file())
         self.assertTrue(OLD_SPEC.is_file())
 
-    def test_the_spec_has_exactly_the_six_required_tests(self):
+    def test_the_spec_has_exactly_the_required_tests(self):
         spec = read(SPEC)
 
         self.assertEqual(len(re.findall(r"^  test\(", spec, flags=re.MULTILINE)), len(REQUIRED_TITLES))
