@@ -21,6 +21,23 @@ def requirement_names(path: Path) -> set[str]:
 
 
 class DependencyContractTests(unittest.TestCase):
+    def test_vocal_decoder_is_declared_without_capping_librosa(self):
+        default_requirements = set()
+        for name in ("requirements.txt", "requirements-vocal.txt"):
+            requirements = {
+                line.split("#", 1)[0].strip()
+                for line in (ROOT / name).read_text(encoding="utf-8").splitlines()
+            }
+            with self.subTest(manifest=name):
+                self.assertIn("audioread>=2.1.9", requirements)
+            if name == "requirements.txt":
+                default_requirements = requirements
+
+        self.assertEqual(
+            {line for line in default_requirements if line.lower().startswith("librosa")},
+            {"librosa>=0.10.0"},
+        )
+
     def test_default_requirements_do_not_override_comfyui_cuda_stack(self):
         forbidden = {
             "torch",

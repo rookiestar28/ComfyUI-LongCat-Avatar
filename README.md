@@ -15,6 +15,14 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
+<summary><strong>Vocal Extract on fresh installs</strong></summary>
+
+- Added the audio decoder package needed to load Vocal Extract with librosa 1.x.
+
+</details>
+
+<details>
+
 <summary><strong>Example workflows in current ComfyUI</strong></summary>
 
 - Checked both Avatar example workflows in Chromium with ComfyUI Core 0.46.0, including saved widget values and the inputs passed to the queue.
@@ -168,6 +176,8 @@ System prerequisites:
 
 - Python >=3.10,<3.14. Windows dependency/startup validation passed on Python 3.12.13 and Python 3.13.9. Python 3.14 is currently excluded because the default vocal-separation dependency chain does not provide the required compatible Windows binary dependency.
 - FFmpeg executable: required by `LongCat Avatar Vocal Extract` through `audio-separator`, and by video/audio mux helpers. This must be an `ffmpeg` command visible on the PATH used to launch ComfyUI; Python packages such as `imageio-ffmpeg` do not satisfy every subprocess lookup.
+
+The default install and the `requirements-vocal.txt` repair list both include `audioread`, which `audio-separator` imports when Vocal Extract loads.
 
 Install examples:
 
