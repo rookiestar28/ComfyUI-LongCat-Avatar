@@ -15,6 +15,15 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
+<summary><strong>Avatar generation on current ComfyUI</strong></summary>
+
+- Checked native audio preview and a fresh CPU install on ComfyUI Core 0.46.0.
+- Generated one short video per model and attention mode with Avatar 1.5 and 1.6 INT8, using Core's Comfy Kitchen attention and default dynamic VRAM on a Windows CUDA host.
+
+</details>
+
+<details>
+
 <summary><strong>Vocal Extract on fresh installs</strong></summary>
 
 - Added the audio decoder package needed to load Vocal Extract with librosa 1.x.
@@ -98,7 +107,7 @@ Historical install and workflow checks cover ComfyUI Core 0.22.3 / Frontend 1.43
 
 On 2026-11-27, a Windows CPU host running Core 0.46.0 with its bundled Frontend 1.59.10 verified registration and schemas for all nine LongCat nodes and checked the LongCat node references in both example workflows. The generation results below come from separate GPU runs.
 
-Windows dependency/startup cells passed on Python 3.12.13 and Python 3.13.9. CUDA validation was limited to startup, node registration, and a tiny allocation on the tested host; it did not load a LongCat checkpoint or measure generation. Optional FlashAttention, xFormers, and SageAttention installations remain host-specific and were not added to the default dependency set.
+Windows dependency/startup cells passed on Python 3.12.13 and Python 3.13.9. For those dependency checks, CUDA coverage was limited to startup, node registration, and a tiny allocation on the tested host; it did not load a LongCat checkpoint or measure generation. Optional FlashAttention, xFormers, and SageAttention installations remain host-specific and were not added to the default dependency set.
 
 On 2026-11-27, Chromium checks on Windows used Core 0.46.0 with Frontend 1.59.10 and 1.61.8. Both Avatar example workflows loaded with their LongCat nodes and saved values. The checks covered the Avatar 1.6 model choices, LoRA mix controls, audio model version, and the inputs passed to the queue. They ran on CPU with prompt submission intercepted before inference.
 
@@ -116,6 +125,19 @@ Each output had the frame count that the segment arithmetic expects, a non-const
 Every run in this table used `attention_mode=sdpa`. Both bundled example workflows save `sageattn`, and generation with `sageattn` was not verified on that host (SageAttention's Triton kernels build a small helper library the first time they run on Windows). Avatar 1.6 BF16 generation, two-speaker generation, 720p generation with Avatar 1.6, and macOS or MLX with Avatar 1.6 were not run.
 
 With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` completed Avatar 1.6 INT8 single-audio generation in one segment (75 frames at 25 fps) and Avatar 1.5 INT8 single-audio generation in two segments (150 frames at 25 fps). The Avatar 1.5 run used the continuation KV cache for the second segment. Both runs exercised the prebuilt kernel for self and audio attention and used SDPA for text attention. With the same settings on that host, the denoising loop took 68.6 s for the Avatar 1.6 segment and 68.7 s and 62.9 s for the two Avatar 1.5 segments, against 111.1 s, 111.0 s, and 99.9 s with `sdpa`, and peak allocated GPU memory was unchanged. These completion and sanity checks leave lip-sync, identity, and image-quality stability unmeasured.
+
+### Core 0.46.0 runtime checks
+
+On 2026-11-27, a fresh Windows CPU install on Python 3.13.9 registered all nine LongCat nodes. Core accepted a validation graph spanning all nine nodes and served the Audio Crop preview as temporary stereo audio with its asset manager on and off. The optional Vocal Extract backend imported on that install.
+
+Separate Windows CUDA checks on Core 0.46.0, Frontend 1.59.10, Python 3.12.12 and PyTorch 2.10.0+cu130 tested Avatar 1.5 and 1.6 INT8 on one NVIDIA RTX PRO 6000 Blackwell Workstation Edition GPU. Core used `--use-ck-attention` with default dynamic VRAM. Each model generated one single-audio segment with each LongCat attention mode. Each clip had 75 frames at 25 fps and an audio track of matching duration.
+
+| Avatar weights | Denoising with `sdpa` | Denoising with `comfy_kitchen_int8` |
+| --- | ---: | ---: |
+| Avatar 1.5 INT8 | 110.7 s | 68.1 s |
+| Avatar 1.6 INT8 | 110.8 s | 68.4 s |
+
+Both `comfy_kitchen_int8` runs used the prebuilt kernel for self and audio attention without falling back to SDPA. Each request used LongCat's Whisper path. Peak GPU memory reported by the NVIDIA driver was the same within each pair. These checks cover completion, basic media sanity, and timings on the tested setup. Lip-sync, identity consistency, visual quality, and run-to-run stability were outside their scope.
 
 ## Table of Contents
 
