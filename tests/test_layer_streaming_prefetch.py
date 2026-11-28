@@ -20,6 +20,7 @@ from LongCat_Video.longcat_video.modules.avatar.longcat_video_dit_avatar import 
 from LongCat_Video.longcat_video.modules.lora_utils import LoRAModule, LoRANetwork
 from LongCat_Video.longcat_video.pipeline_longcat_video_avatar import LongCatVideoAvatarPipeline
 from LongCat_Video.performance_contract import apply_runtime_plan, build_runtime_plan, cleanup_runtime_plan
+from scripts.streaming_host_evidence import HostEvidence, block_sources, coverage
 
 
 def add_switchable_loras(dit, targets):
@@ -92,7 +93,10 @@ class CpuTransfers:
 
     def __init__(self, stack):
         self.device_allocations = set()
-        self.pinned_allocations = set()
+        self.pinned_allocations = {}
+        self.external_pins = {}
+        self.registration_calls = []
+        self.unregistration_calls = []
         self.moves = []
         self.copy_modes = []
         tensor_to = torch.Tensor.to
@@ -103,19 +107,15 @@ class CpuTransfers:
             if isinstance(device, (str, torch.device)) and torch.device(device).type == "cuda":
                 result = tensor.clone()
                 self.moves.append(tensor.numel())
-                self.copy_modes.append((kwargs.get("non_blocking", False), tensor.data_ptr() in self.pinned_allocations))
+                self.copy_modes.append((kwargs.get("non_blocking", False), self.is_pinned(tensor)))
                 self.device_allocations.add(result.data_ptr())
                 return result
             return tensor_to(tensor, *args, **kwargs)
 
-        def pin(tensor, *args, **kwargs):
-            result = tensor.clone()
-            self.pinned_allocations.add(result.data_ptr())
-            return result
-
         stack.enter_context(patch.object(torch.Tensor, "to", transfer))
-        stack.enter_context(patch.object(torch.Tensor, "pin_memory", pin))
-        stack.enter_context(patch.object(torch.Tensor, "is_pinned", lambda tensor: tensor.data_ptr() in self.pinned_allocations))
+        stack.enter_context(patch.object(torch.Tensor, "is_pinned", lambda tensor: self.is_pinned(tensor)))
+        stack.enter_context(patch("LongCat_Video.layer_streaming.PAGESIZE", 1))
+        stack.enter_context(patch.object(torch.cuda, "cudart", return_value=self))
         stack.enter_context(patch.object(torch.Tensor, "record_stream", lambda tensor, active_stream: None))
         stack.enter_context(patch.object(torch.cuda, "current_stream", return_value=stream))
         stack.enter_context(patch.object(torch.cuda, "Stream", return_value=ImmediateStream()))
@@ -125,6 +125,24 @@ class CpuTransfers:
         stack.enter_context(patch.object(torch.cuda, "is_available", return_value=True))
         stack.enter_context(patch.object(torch.cuda, "synchronize"))
         stack.enter_context(patch.dict("os.environ", {"LONGCAT_STREAMING_ASYNC": "1"}))
+
+    def is_pinned(self, tensor):
+        pointer = tensor.data_ptr()
+        return any(
+            start <= pointer < start + size
+            for registered in (self.pinned_allocations, self.external_pins)
+            for start, size in registered.items()
+        )
+
+    def cudaHostRegister(self, pointer, size, flags):
+        self.registration_calls.append((pointer, size, flags))
+        self.pinned_allocations[pointer] = size
+        return 0
+
+    def cudaHostUnregister(self, pointer):
+        self.unregistration_calls.append(pointer)
+        del self.pinned_allocations[pointer]
+        return 0
 
     def placed_blocks(self, dit):
         return sum(block.weight.data_ptr() in self.device_allocations for block in dit.blocks)
@@ -292,9 +310,10 @@ class LayerStreamingReproductionTests(unittest.TestCase):
     def test_disabled_async_failed_pin_and_missing_cuda_keep_the_clamped_cap(self):
         fallbacks = (
             patch.dict("os.environ", {"LONGCAT_STREAMING_ASYNC": "0"}),
-            patch.object(torch.Tensor, "pin_memory", side_effect=RuntimeError("pin failure")),
+            patch.object(self.transfers, "cudaHostRegister", return_value=2),
             patch.object(torch.cuda, "is_available", return_value=False),
             patch("psutil.virtual_memory", return_value=SimpleNamespace(total=None)),
+            patch.object(torch.cuda, "cudart", return_value=object()),
         )
         for fallback in fallbacks:
             with self.assertLogs("LongCat_Video.layer_streaming", "WARNING") as logs:
@@ -306,6 +325,126 @@ class LayerStreamingReproductionTests(unittest.TestCase):
                     self.assertLessEqual(len(streamer.ready) + len(streamer.pending), 8)
             self.assertEqual(len(logs.output), 1)
         self.assertTrue(all(not async_copy for async_copy, _ in self.transfers.copy_modes))
+
+    def test_registration_uses_original_storage_and_unregisters_after_barrier(self):
+        tensor = self.dit.blocks[0].weight
+        self.dit.blocks[0].register_buffer("view", tensor.detach().flatten()[1:])
+        pointer = tensor.data_ptr()
+        view_pointer = self.dit.blocks[0].view.data_ptr()
+        size = tensor.untyped_storage().nbytes()
+        self.transfers.external_pins[self.dit.blocks[1].weight.data_ptr()] = size
+        self.enterContext(patch.object(torch.cuda.memory, "host_memory_stats", return_value={}))
+        evidence = HostEvidence(torch, block_sources(self.dit))
+        evidence.observe("before")
+        streamer = BlockStreamer(self.dit, "blocks", torch.device("cuda"), 1)
+        self.addCleanup(streamer.close)
+        streamer.prepare_host_store()
+        self.assertEqual(self.transfers.registration_calls.count((pointer, size, 0)), 1)
+        self.assertNotIn(self.dit.blocks[1].weight.data_ptr(), self.transfers.pinned_allocations)
+        self.assertEqual(self.dit.blocks[0].view.data_ptr(), view_pointer)
+        self.assertFalse(streamer.started)
+        evidence.observe("peak", streamer)
+        report = coverage(streamer)
+        self.assertEqual(report["total_block_bytes"], 8 * size)
+        self.assertEqual(report["by_reason"]["registered"]["bytes"], 7 * size)
+        self.assertEqual(report["fallback_bytes"], size)
+        unregister = self.transfers.cudaHostUnregister
+
+        def assert_barrier(address):
+            torch.cuda.synchronize.assert_called_once_with(torch.device("cuda"))
+            return unregister(address)
+
+        with patch.object(self.transfers, "cudaHostUnregister", side_effect=assert_barrier):
+            streamer.close()
+        self.assertEqual(self.transfers.unregistration_calls.count(pointer), 1)
+        self.assertTrue(self.dit.blocks[1].weight.is_pinned())
+        self.assertEqual(tensor.data_ptr(), pointer)
+        self.assertEqual(self.dit.blocks[0].view.data_ptr(), view_pointer)
+        evidence.observe("after", streamer)
+        self.assertTrue(evidence.passes(streamer.budget))
+
+    def test_failed_registration_verification_rolls_back(self):
+        with (
+            patch.object(torch.Tensor, "is_pinned", return_value=False),
+            _streaming_model(self.dit, "blocks", torch.device("cuda"), 1),
+        ):
+            streamer = self.dit._longcat_block_streamer
+            streamer.prepare_host_store()
+            self.assertEqual(streamer.pinned_bytes, 0)
+            self.assertEqual(len(self.transfers.unregistration_calls), len(self.dit.blocks))
+            self.assertEqual(streamer.host[0][0].pin_state, "fallback_pin_verification")
+
+    def test_failed_unregister_preserves_owner_and_charge_for_retry(self):
+        streamer = BlockStreamer(self.dit, "blocks", torch.device("cuda"), 1)
+        self.addCleanup(streamer.close)
+        streamer.prepare_host_store()
+        original = streamer.pinned_bytes
+        with patch.object(self.transfers, "cudaHostUnregister", return_value=2):
+            with self.assertRaisesRegex(RuntimeError, "cudaHostUnregister failed"):
+                streamer.close()
+            self.assertEqual(streamer.pinned_bytes, original)
+            self.assertIs(self.dit._longcat_block_streamer, streamer)
+        streamer.close()
+        self.assertEqual(streamer.pinned_bytes, 0)
+
+    def test_distinct_ranges_on_the_same_page_are_not_registered_twice(self):
+        # Different storage objects over adjacent slices of one CPU buffer.
+        raw = bytearray(128)
+        for index in range(2):
+            view = memoryview(raw)[index * 16:(index + 1) * 16]
+            self.dit.blocks[index].weight = nn.Parameter(torch.frombuffer(view, dtype=torch.float32).view(2, 2))
+        page_size = 1 << 48
+        with (
+            patch("LongCat_Video.layer_streaming.PAGESIZE", page_size),
+            patch("LongCat_Video.layer_streaming._pin_budget", return_value=page_size),
+            _streaming_model(self.dit, "blocks", torch.device("cuda"), 1),
+        ):
+            streamer = self.dit._longcat_block_streamer
+            streamer.prepare_host_store()
+            self.assertEqual(streamer.host[0][0].pin_state, "registered")
+            self.assertEqual(streamer.host[1][0].pin_state, "ineligible_overlap")
+            self.assertEqual(streamer.pinned_page_bytes, page_size)
+
+    def test_page_budget_can_refuse_an_otherwise_eligible_range(self):
+        with (
+            patch("LongCat_Video.layer_streaming.PAGESIZE", 4096),
+            patch("LongCat_Video.layer_streaming._pin_budget", return_value=4095),
+            _streaming_model(self.dit, "blocks", torch.device("cuda"), 1),
+        ):
+            streamer = self.dit._longcat_block_streamer
+            streamer.prepare_host_store()
+            self.assertFalse(self.transfers.registration_calls)
+            self.assertEqual(streamer.host[0][0].pin_state, "fallback_budget")
+
+    def test_shared_storage_stays_registered_until_the_final_streamer_closes(self):
+        second_model = ToyDiT()
+        first = self.dit.blocks[0].weight
+        second_model.blocks[0].weight = nn.Parameter(first.detach())
+        device = torch.device("cuda")
+        pointer, size = first.data_ptr(), first.untyped_storage().nbytes()
+        with _streaming_model(second_model, "blocks", device, 1):
+            with _streaming_model(self.dit, "blocks", device, 1):
+                self.dit._longcat_block_streamer.prepare_host_store()
+                second_model._longcat_block_streamer.prepare_host_store()
+                self.assertEqual(self.transfers.registration_calls.count((pointer, size, 0)), 1)
+            self.assertTrue(first.is_pinned())
+            self.assertNotIn(pointer, self.transfers.unregistration_calls)
+        self.assertFalse(first.is_pinned())
+        self.assertEqual(self.transfers.unregistration_calls.count(pointer), 1)
+
+    def test_repeated_host_preparation_and_close_keep_original_storage(self):
+        tensor = self.dit.blocks[0].weight
+        pointer, size = tensor.data_ptr(), tensor.untyped_storage().nbytes()
+        for _ in range(2):
+            with _streaming_model(self.dit, "blocks", torch.device("cuda"), 1):
+                streamer = self.dit._longcat_block_streamer
+                streamer.prepare_host_store()
+                streamer.prepare_host_store()
+                self.assertEqual(tensor.data_ptr(), pointer)
+            self.assertFalse(tensor.is_pinned())
+            self.assertEqual(tensor.data_ptr(), pointer)
+        self.assertEqual(self.transfers.registration_calls.count((pointer, size, 0)), 2)
+        self.assertEqual(self.transfers.unregistration_calls.count(pointer), 2)
 
     def test_lora_selection_uses_activation_dtype_and_retains_both_networks(self):
         self.dit.to(dtype=torch.bfloat16)

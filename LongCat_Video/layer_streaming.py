@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 import logging
+from mmap import PAGESIZE
 import os
 from threading import Lock
 from typing import Any
@@ -20,7 +21,7 @@ from .performance_contract import effective_prefetch_count, streamed_lora_module
 logger = logging.getLogger(__name__)
 STREAMING_PINNED_RAM_FRACTION = 0.40
 _PIN_LOCK = Lock()
-_PLUGIN_PINNED_BYTES = 0
+_REGISTRATIONS: dict[int, _Registration] = {}
 
 
 def _resolve_blocks(model: nn.Module, layers_attr: str | list[str]) -> list[nn.Module]:
@@ -53,26 +54,28 @@ def _pin_budget() -> int:
         return 0
 
 
-def _reserve_pin(size: int, budget: int) -> bool:
-    global _PLUGIN_PINNED_BYTES
-    with _PIN_LOCK:
-        if _PLUGIN_PINNED_BYTES + size > budget:
-            return False
-        _PLUGIN_PINNED_BYTES += size
-        return True
+@dataclass
+class _Registration:
+    storage: torch.UntypedStorage
+    pointer: int
+    size: int
+    page_start: int
+    page_end: int
+    device: torch.device
+    api: Any
+    users: int = 1
+    verified: bool = False
 
-
-def _release_pin(size: int) -> None:
-    global _PLUGIN_PINNED_BYTES
-    with _PIN_LOCK:
-        _PLUGIN_PINNED_BYTES -= size
+    @property
+    def page_bytes(self) -> int:
+        return self.page_end - self.page_start
 
 
 @dataclass
 class _HostTensor:
     tensor: torch.Tensor
     source: torch.Tensor
-    owns_pin: bool = False
+    pin_state: str = "unprepared"
 
 
 @dataclass
@@ -97,6 +100,7 @@ class BlockStreamer:
         self.warned = False
         self.closed = False
         self.started = False
+        self.host_prepared = False
         self.executing: int | None = None
         self.hooks: list[Any] = []
         self.host: list[list[_HostTensor]] = []
@@ -105,7 +109,7 @@ class BlockStreamer:
         self.pending: deque[tuple[Any, _Allocation]] = deque()
         self.lora_indices: dict[int, int] = {}
         self.tensor_indices: list[dict[int, int]] = []
-        self.pinned_bytes = 0
+        self.registrations: dict[int, _Registration] = {}
         self.budget = 0
 
         if self.depth != prefetch_count:
@@ -175,29 +179,105 @@ class BlockStreamer:
                 block.register_forward_hook(lambda module, args, result, i=index: self._after(i, result), always_call=True)
             )
 
-    def _prepare_host_block(self, block_host: list[_HostTensor]) -> None:
-        if self.copy_stream is None:
-            return
-        for entry in block_host:
-            source = entry.source
-            if source.is_pinned():
-                continue
-            size = source.numel() * source.element_size()
-            if not _reserve_pin(size, self.budget):
-                self._warn_once("the plugin pin budget is unavailable or exhausted")
-                return
+    @property
+    def pinned_bytes(self) -> int:
+        return sum(reg.size for reg in self.registrations.values())
+
+    @property
+    def pinned_page_bytes(self) -> int:
+        return sum(reg.page_bytes for reg in self.registrations.values())
+
+    def _unregister(self, reg: _Registration) -> None:
+        # A failed unregister keeps the global owner and strong storage reference.
+        if reg.users == 1:
+            with torch.cuda.device(reg.device):
+                result = reg.api.cudaHostUnregister(reg.pointer)
+            if int(result) != 0:
+                raise RuntimeError(f"cudaHostUnregister failed with CUDA error {int(result)}")
+            del _REGISTRATIONS[reg.pointer]
+        else:
+            reg.users -= 1
+        del self.registrations[reg.pointer]
+
+    def _register(self, source: torch.Tensor, api: Any) -> str:
+        if not source.is_contiguous() or not source.numel():
+            return "ineligible_layout"
+        storage = source.untyped_storage()
+        pointer, size = storage.data_ptr(), storage.nbytes()
+        if not pointer or not size:
+            return "ineligible_layout"
+        page_start = pointer // PAGESIZE * PAGESIZE
+        page_end = (pointer + size + PAGESIZE - 1) // PAGESIZE * PAGESIZE
+        with _PIN_LOCK:
             try:
-                pinned = source.pin_memory()
-            except BaseException as exc:
-                _release_pin(size)
-                if not isinstance(exc, (RuntimeError, OSError)):
-                    raise
-                self._warn_once("unable to pin block weights")
-                return
-            entry.source = pinned
-            entry.tensor.data = pinned
-            entry.owns_pin = True
-            self.pinned_bytes += size
+                already_pinned = source.is_pinned()
+            except (RuntimeError, OSError):
+                return "fallback_pin_verification"
+            existing = _REGISTRATIONS.get(pointer)
+            if existing is not None and existing.size == size and existing.verified:
+                if not already_pinned:
+                    return "fallback_pin_verification"
+                if pointer not in self.registrations:
+                    existing.users += 1
+                    self.registrations[pointer] = existing
+                return "registered"
+            if any(page_start < reg.page_end and reg.page_start < page_end for reg in _REGISTRATIONS.values()):
+                return "ineligible_overlap"
+            if already_pinned:
+                # Only borrow a whole range whose original storage endpoints
+                # are both CUDA-pinned. It never enters the ownership registry.
+                end = torch.empty(0, dtype=torch.uint8, device="cpu").set_(storage, size - 1, (1,), (1,))
+                start = end if size == 1 else torch.empty(0, dtype=torch.uint8, device="cpu").set_(storage, 0, (1,), (1,))
+                try:
+                    return "external" if start.is_pinned() and end.is_pinned() else "ineligible_overlap"
+                except (RuntimeError, OSError):
+                    return "fallback_pin_verification"
+            if (
+                size + sum(reg.size for reg in _REGISTRATIONS.values()) > self.budget
+                or page_end - page_start + sum(reg.page_bytes for reg in _REGISTRATIONS.values()) > self.budget
+            ):
+                return "fallback_budget"
+            try:
+                result = int(api.cudaHostRegister(pointer, size, 0))
+            except (RuntimeError, OSError, TypeError):
+                return "fallback_registration"
+            if result != 0:
+                return f"fallback_registration_cuda_{result}"
+            registration = _Registration(storage, pointer, size, page_start, page_end, self.device, api)
+            _REGISTRATIONS[pointer] = self.registrations[pointer] = registration
+            try:
+                registration.verified = source.is_pinned()
+            except (RuntimeError, OSError):
+                registration.verified = False
+            if not registration.verified:
+                self._unregister(registration)
+                return "fallback_pin_verification"
+            return "registered"
+
+    def prepare_host_store(self) -> None:
+        """Register the original block storage without copying weights or running a block."""
+        if self.host_prepared:
+            return
+        api = None
+        status = "fallback_async_unavailable"
+        if self.copy_stream is not None:
+            status = "fallback_budget"
+        if self.copy_stream is not None and self.budget > 0:
+            status = "fallback_api"
+            try:
+                with torch.cuda.device(self.device):
+                    runtime = torch.cuda.cudart()
+                    if callable(runtime.cudaHostRegister) and callable(runtime.cudaHostUnregister):
+                        api = runtime
+            except (AttributeError, RuntimeError, OSError):
+                pass
+        with torch.cuda.device(self.device) if api is not None else nullcontext():
+            for group in self.host:
+                for entry in group:
+                    entry.pin_state = self._register(entry.source, api) if api is not None else status
+                    if entry.pin_state not in ("registered", "external"):
+                        self._warn_once(entry.pin_state)
+        self.host_prepared = True
 
     def _reclaim(self, *, wait: bool = False) -> None:
         while self.pending:
@@ -216,7 +296,9 @@ class BlockStreamer:
         if index in self.ready or self._full():
             raise RuntimeError("no free DiT block slot for placement")
         entries = self.host[index]
-        async_copy = self.copy_stream is not None and not force_sync and all(e.source.is_pinned() for e in entries)
+        async_copy = self.copy_stream is not None and not force_sync and all(
+            entry.pin_state in ("registered", "external") for entry in entries
+        )
         event = torch.cuda.Event() if async_copy else None
         # Keep every successful allocation owned even if a later tensor copy raises.
         allocation = _Allocation((), event)
@@ -247,8 +329,7 @@ class BlockStreamer:
         self._reclaim()
         if not self.started:
             self.started = True
-            for entries in self.host:
-                self._prepare_host_block(entries)
+            self.prepare_host_store()
             for offset in range(self.capacity):
                 self._load((index + offset) % len(self.blocks), force_sync=True)
         elif index not in self.ready:
@@ -321,27 +402,26 @@ class BlockStreamer:
         if self.closed:
             return
         # Keep every asynchronous allocation owned if the barrier itself fails.
-        if self.cuda and (self.ready or self.pending or self.non_block):
+        if self.cuda and (self.ready or self.pending or self.non_block or self.registrations):
             torch.cuda.synchronize(self.device)
         for handle in self.hooks:
             handle.remove()
         self.hooks.clear()
         for entries in (*self.host, self.non_block):
             for entry in entries:
-                source = entry.source
-                if not entry.owns_pin:
-                    entry.tensor.data = source
-                    continue
-                size = source.numel() * source.element_size()
-                pageable = torch.empty_like(source, pin_memory=False).copy_(source)
-                entry.tensor.data = pageable
-                entry.source = pageable
-                entry.owns_pin = False
-                del source
-                _release_pin(size)
-                self.pinned_bytes -= size
+                entry.tensor.data = entry.source
         self.ready.clear()
         self.pending.clear()
+        error = None
+        with _PIN_LOCK:
+            for registration in tuple(self.registrations.values()):
+                try:
+                    self._unregister(registration)
+                except (RuntimeError, OSError) as exc:
+                    if error is None:
+                        error = exc
+        if error is not None:
+            raise error
         self.host.clear()
         self.non_block.clear()
         self.copy_stream = None

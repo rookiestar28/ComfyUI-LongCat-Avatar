@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import hashlib
 import importlib
 import json
@@ -13,7 +12,6 @@ import statistics
 import subprocess
 import sys
 import time
-from unittest.mock import patch
 
 
 RESULT_PREFIX = "measurement="
@@ -109,32 +107,15 @@ def build_synthetic_dit(torch, quantized_linear, *, blocks: int, hidden_size: in
     return SyntheticDiT()
 
 
-@contextmanager
-def track_plugin_pins(torch):
-    # This isolated generation has no other caller of Tensor.pin_memory. Successful
-    # storage allocations therefore provide a conservative bound if setup discards one.
-    charged_storage: dict[int, int] = {}
-    pin_memory = torch.Tensor.pin_memory
-
-    def track(tensor, *args, **kwargs):
-        pinned = pin_memory(tensor, *args, **kwargs)
-        if pinned is not tensor:
-            storage = pinned.untyped_storage()
-            address = storage.data_ptr()
-            charged_storage[address] = max(storage.nbytes(), charged_storage.get(address, 0))
-        return pinned
-
-    with patch.object(torch.Tensor, "pin_memory", track):
-        yield charged_storage
-
-
 def run_worker(args):
     checkout = validate_checkout(args.checkout, args.commit)
     sys.path.insert(0, str(checkout))
+    sys.path.insert(1, str(Path(__file__).resolve().parent))
     import psutil
     import torch
 
     from LongCat_Video.longcat_video.modules.quantization import QuantizedLinear
+    import streaming_host_evidence as host_evidence
 
     streaming = importlib.import_module("LongCat_Video.layer_streaming")
     module_path = Path(streaming.__file__).resolve()
@@ -149,7 +130,7 @@ def run_worker(args):
     torch.set_num_threads(threads)
     physical_ram = int(psutil.virtual_memory().total)
     fraction = getattr(streaming, "STREAMING_PINNED_RAM_FRACTION", None)
-    with torch.inference_mode(), track_plugin_pins(torch) as pinned:
+    with torch.inference_mode():
         model = build_synthetic_dit(
             torch, QuantizedLinear, blocks=args.blocks, hidden_size=args.hidden_size, dtype=args.dtype
         )
@@ -157,17 +138,25 @@ def run_worker(args):
         sample = torch.randn(args.batch_size, args.tokens, args.hidden_size, dtype=torch.bfloat16).to(device)
         torch.cuda.synchronize(device)
         torch.cuda.reset_peak_memory_stats(device)
-        torch.cuda.reset_peak_host_memory_stats()
+        evidence = host_evidence.HostEvidence(torch, host_evidence.block_sources(model))
+        evidence.observe("before")
+        registration_ms = 0.0
         start = time.perf_counter()
         with streaming._streaming_model(model, ["blocks"], device, args.depth) as streamed:
             torch.cuda.synchronize(device)
             setup_ms = (time.perf_counter() - start) * 1000
+            streamer = getattr(model, "_longcat_block_streamer", None)
+            if streamer is not None:
+                start = time.perf_counter()
+                streamer.prepare_host_store()
+                registration_ms = (time.perf_counter() - start) * 1000
             start = time.perf_counter()
             for _ in range(args.warmup):
                 output = streamed(sample)
                 del output
             torch.cuda.synchronize(device)
             warmup_ms = (time.perf_counter() - start) * 1000
+            evidence.observe("peak", streamer)
             samples = []
             for _ in range(args.passes):
                 torch.cuda.synchronize(device)
@@ -177,10 +166,13 @@ def run_worker(args):
                 samples.append((time.perf_counter() - start) * 1000)
                 del output
         torch.cuda.synchronize(device)
+        evidence.observe("after", streamer)
+        pin_budget = int(physical_ram * fraction) if fraction is not None else None
         result = {
             "commit": args.commit,
             "streaming_module_sha256": sha256(module_path),
             "harness_sha256": sha256(Path(__file__)),
+            "host_evidence_sha256": sha256(Path(host_evidence.__file__)),
             "python": sys.version.split()[0],
             "torch": str(torch.__version__),
             "cuda": torch.version.cuda,
@@ -191,16 +183,18 @@ def run_worker(args):
             "depth": args.depth,
             "cpu_threads": threads,
             "setup_ms": setup_ms,
+            "registration_ms": registration_ms,
             "warmup_ms": warmup_ms,
             "pass_ms": samples,
             "median_ms": statistics.median(samples),
             "peak_vram_bytes": torch.cuda.max_memory_allocated(device),
-            "peak_plugin_pinned_bytes_upper_bound": sum(pinned.values()),
-            "peak_host_allocator_bytes": torch.cuda.host_memory_stats()["allocated_bytes.peak"],
+            "peak_plugin_registered_bytes": evidence.samples["peak"]["confirmed_owned_bytes"],
+            "host_memory": evidence.samples,
+            "registration_pass": pin_budget is not None and evidence.passes(pin_budget),
             "physical_ram_source": "psutil.virtual_memory().total",
             "physical_ram_bytes": physical_ram,
             "pin_budget_fraction": fraction,
-            "pin_budget_bytes": int(physical_ram * fraction) if fraction is not None else None,
+            "pin_budget_bytes": pin_budget,
         }
     print(RESULT_PREFIX + json.dumps(result, sort_keys=True), flush=True)
 
@@ -223,7 +217,7 @@ def run_case(args, label, checkout, commit, depth, repetition):
     if len(results) != 1:
         raise RuntimeError("worker did not emit exactly one measurement")
     result = json.loads(results[0])
-    if result["harness_sha256"] != args.harness_sha:
+    if result["harness_sha256"] != args.harness_sha or result["host_evidence_sha256"] != args.host_evidence_sha:
         raise RuntimeError("harness changed during the benchmark")
     result.update(subject=label, repetition=repetition)
     print(RESULT_PREFIX + json.dumps(result, sort_keys=True), flush=True)
@@ -246,7 +240,9 @@ def run_driver(args, parser):
         repetitions = args.paired_repetitions
 
     args.harness_sha = sha256(Path(__file__))
+    args.host_evidence_sha = sha256(Path(__file__).with_name("streaming_host_evidence.py"))
     print(f"harness_sha256={args.harness_sha}", flush=True)
+    print(f"host_evidence_sha256={args.host_evidence_sha}", flush=True)
     failed = False
     for depth in args.prefetch:
         rows = {label: [] for label, _, _ in subjects}
@@ -258,7 +254,7 @@ def run_driver(args, parser):
             label: {
                 "median_ms": statistics.median(row["median_ms"] for row in cases),
                 "peak_vram_bytes": max(row["peak_vram_bytes"] for row in cases),
-                "peak_plugin_pinned_bytes_upper_bound": max(row["peak_plugin_pinned_bytes_upper_bound"] for row in cases),
+                "peak_plugin_registered_bytes": max(row["peak_plugin_registered_bytes"] for row in cases),
             }
             for label, cases in rows.items()
         }
@@ -266,7 +262,7 @@ def run_driver(args, parser):
             candidate_rows = rows["candidate"]
             budgets_ok = all(
                 row["pin_budget_fraction"] == 0.40
-                and 0 < row["peak_plugin_pinned_bytes_upper_bound"] <= row["pin_budget_bytes"]
+                and row["registration_pass"]
                 for row in candidate_rows
             )
             deltas = {name: summary["candidate"][name] - summary["base"][name] for name in summary["base"]}
