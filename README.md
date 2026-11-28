@@ -15,42 +15,15 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
-<summary><strong>Avatar generation on current ComfyUI</strong></summary>
+<summary><strong>ComfyUI Core 0.46 compatibility and reliability update in 1.0.0</strong></summary>
 
-- Checked native audio preview and a fresh CPU install on ComfyUI Core 0.46.0.
-- Generated one short video per model and attention mode with Avatar 1.5 and 1.6 INT8, using Core's Comfy Kitchen attention and default dynamic VRAM on a Windows CUDA host.
-
-</details>
-
-<details>
-
-<summary><strong>Vocal Extract on fresh installs</strong></summary>
-
-- Added the audio decoder package needed to load Vocal Extract with librosa 1.x.
-
-</details>
-
-<details>
-
-<summary><strong>Example workflows in current ComfyUI</strong></summary>
-
-- Checked both Avatar example workflows in Chromium with ComfyUI Core 0.46.0, including saved widget values and the inputs passed to the queue.
-
-</details>
-
-<details>
-
-<summary><strong>ComfyUI compatibility checks</strong></summary>
-
-- Updated the node and example workflow checks for ComfyUI Core 0.46.0 and its bundled frontend.
-
-</details>
-
-<details>
-
-<summary><strong>Model weight selector</strong></summary>
-
-- The Model node's weight menu expands to show all five options when opened at the tested node size.
+- The Model node's weight menu shows all five weight modes when it opens at the tested node size, and it still scrolls when more choices are available.
+- Vocal Extract now loads on fresh installs with librosa 1.x: the default install and the `requirements-vocal.txt` repair list both include the `audioread` audio decoder.
+- Updated the node and example workflow checks for ComfyUI Core 0.46.0. Both Avatar example workflows were checked in Chromium with Frontend 1.59.10 and 1.61.8, including saved widget values and the inputs passed to the queue.
+- Checked the native Audio Crop preview and a fresh CPU install on Core 0.46.0.
+- Generated one short video per model and attention mode with Avatar 1.5 and 1.6 INT8 on a Windows CUDA host, using Core's Comfy Kitchen attention and default dynamic VRAM. See [Validated Compatibility](#validated-compatibility).
+- Node inputs and saved workflow values are unchanged; the example workflows only carry the new package version.
+- Still not verified: generation with `sageattn`, Avatar 1.6 BF16 generation, two-speaker and 720p generation with Avatar 1.6, and macOS or MLX with Avatar 1.6.
 
 </details>
 
@@ -227,6 +200,7 @@ Dependency groups:
 | File | Use When | Notes |
 | --- | --- | --- |
 | `requirements.txt` | Default node install | Required Python packages for model loading, audio encoding, vocal extraction, and sampling. |
+| `requirements-vocal.txt` | Vocal Extract fails to load | A repair list for the Vocal Extract dependencies (`audio-separator`, `audioread`, `onnx`, `onnxruntime`). The default `requirements.txt` already installs them. |
 | `requirements-acceleration.txt` | You want optional attention acceleration | Documentation-only examples for FlashAttention, xFormers, SageAttention, and comfy-kitchen. Do not install blindly; choose versions manually that match your ComfyUI PyTorch/CUDA stack. |
 
 ## Model Files
@@ -547,7 +521,7 @@ Alternate scheduler controls are not exposed. Reference-wrapper scheduler names 
 
 If ComfyUI Desktop reports the LongCat nodes as missing after installing Registry version 0.2.0, update the node pack to version 0.2.1 or later and fully restart ComfyUI. Version 0.2.0 omitted required fresh-install metadata and could fail before node registration; reinstalling current dependencies in the Python environment managed by ComfyUI Desktop and restarting clears that stale installation state.
 
-The example workflow identifies this package as `comfyui-longcat-avatar`. When the package is absent, current ComfyUI frontends should group its missing nodes under that package name instead of an unknown pack. Model-file warnings are separate: follow [Model Files](#model-files) after all LongCat node types are available.
+Both example workflows identify this package as `comfyui-longcat-avatar`. When the package is absent, current ComfyUI frontends should group their missing nodes under that package name instead of an unknown pack. Model-file warnings are separate: follow [Model Files](#model-files) after all LongCat node types are available.
 
 ## License
 
