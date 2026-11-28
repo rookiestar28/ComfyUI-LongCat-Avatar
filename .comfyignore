@@ -13,6 +13,14 @@ package.json
 package-lock.json
 playwright.config.mjs
 
+# Upstream command-line demos the nodes never load. The Avatar demo modules
+# stay: LongCat_Video_node.py imports them.
+LongCat_Video/run_demo_image_to_video.py
+LongCat_Video/run_demo_interactive_video.py
+LongCat_Video/run_demo_long_video.py
+LongCat_Video/run_demo_text_to_video.py
+LongCat_Video/run_demo_video_continuation.py
+
 # Local environments and caches.
 .venv/
 .venv-*/

@@ -34,6 +34,8 @@ class ReleaseArchiveTests(unittest.TestCase):
             "playwright.config.mjs", "AGENTS.md", "ROADMAP.md",
         ):
             self.assertNotIn(forbidden_exact, report.entries)
+        for demo in ("image_to_video", "interactive_video", "long_video", "text_to_video", "video_continuation"):
+            self.assertNotIn(f"LongCat_Video/run_demo_{demo}.py", report.entries)
 
     def test_candidate_zip_is_deterministic_and_matches_audited_entries(self):
         (ROOT / ".tmp").mkdir(exist_ok=True)

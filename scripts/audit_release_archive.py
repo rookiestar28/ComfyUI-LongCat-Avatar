@@ -45,6 +45,8 @@ REQUIRED_ARCHIVE_PATHS = frozenset(
         "js/longcat_model_selector.js",
         "js/longcat_sampler_contract.js",
         "LongCat_Video/avatar_runtime_boundary.py",
+        "LongCat_Video/run_demo_avatar_single_audio_to_video.py",
+        "LongCat_Video/run_demo_avatar_multi_audio_to_video.py",
         "LongCat_Video/LongCat-Video/scheduler/scheduler_config.json",
         "LongCat_Video/whisper-large-v3/config.json",
     }
@@ -79,6 +81,11 @@ FORBIDDEN_EXACT_PATHS = frozenset(
         "package.json",
         "package-lock.json",
         "playwright.config.mjs",
+        "LongCat_Video/run_demo_image_to_video.py",
+        "LongCat_Video/run_demo_interactive_video.py",
+        "LongCat_Video/run_demo_long_video.py",
+        "LongCat_Video/run_demo_text_to_video.py",
+        "LongCat_Video/run_demo_video_continuation.py",
     }
 )
 FORBIDDEN_ARTIFACT_SUFFIXES = (
