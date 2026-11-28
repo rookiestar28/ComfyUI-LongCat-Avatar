@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,6 +17,19 @@ MPS_NON_MERGE_CONDITION = (
     "Do not merge MPS inference into main until model load, audio encode, attention fallback, "
     "VAE encode/decode, and end-to-end smoke inference evidence exists on Apple Silicon."
 )
+
+
+def effective_prefetch_count(block_count: int, requested: int) -> int:
+    return min(max(0, requested), max(0, block_count - 1))
+
+
+def streamed_lora_modules(model: Any) -> Iterator[tuple[int | None, Any]]:
+    for network in getattr(model, "lora_dict", {}).values():
+        for lora in getattr(network, "loras", ()):
+            name = lora.lora_name.replace("lora___lorahyphen___", "").replace("___lorahyphen___", ".")
+            parts = name.split(".", 2)
+            index = int(parts[1]) if len(parts) == 3 and parts[0] == "blocks" and parts[1].isdecimal() else None
+            yield index, lora
 
 
 @dataclass(frozen=True)
@@ -197,6 +211,10 @@ def apply_runtime_plan(model: Any, plan: AvatarRuntimePlan) -> None:
     dit = getattr(model, "dit", None)
     if dit is not None:
         dit.lora_runtime_offload = plan.streaming_prefetch_count is not None
+    if plan.streaming_prefetch_count is not None:
+        begin_streaming = getattr(model, "begin_dit_streaming", None)
+        if callable(begin_streaming):
+            begin_streaming(plan.device)
 
 
 def cleanup_runtime_plan(
@@ -212,6 +230,12 @@ def cleanup_runtime_plan(
     dit = getattr(model, "dit", None)
     if dit is not None:
         dit.lora_runtime_offload = True
-    if plan.vae_to_device:
-        vae_target = plan.device if plan.vae_offload_device == "cuda" else "cpu"
-        model.vae_to(vae_target)
+    try:
+        if plan.streaming_prefetch_count is not None:
+            end_streaming = getattr(model, "end_dit_streaming", None)
+            if callable(end_streaming):
+                end_streaming()
+    finally:
+        if plan.vae_to_device:
+            vae_target = plan.device if plan.vae_offload_device == "cuda" else "cpu"
+            model.vae_to(vae_target)

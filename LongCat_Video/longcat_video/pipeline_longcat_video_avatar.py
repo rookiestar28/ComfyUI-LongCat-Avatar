@@ -19,7 +19,7 @@ from .modules.autoencoder_kl_wan import AutoencoderKLWan
 from .modules.avatar.longcat_video_dit_avatar import LongCatVideoAvatarTransformer3DModel
 #from .context_parallel import context_parallel_util
 from .utils.bukcet_config import get_bucket_config
-from ..layer_streaming import _streaming_model
+from ..layer_streaming import BlockStreamer, _streaming_model
 from ..debug_profile import ensure_debug_profiler
 from contextlib import AbstractContextManager
 import ftfy
@@ -315,18 +315,29 @@ class LongCatVideoAvatarPipeline:
         mask = torch.cat([mask]*1, dim=0)
         return mask
 
-    def _model_ctx(self,
-            streaming_prefetch_count: int | None,
-        ) -> AbstractContextManager:
-            if streaming_prefetch_count is not None:
-                return _streaming_model(
-                    self.dit,
-                    layers_attr=["blocks"],
-                    target_device=torch.device("cuda"),
-                    prefetch_count=streaming_prefetch_count,
-                )
-            from contextlib import nullcontext
+    def begin_dit_streaming(self, device: str) -> None:
+        self._dit_streaming_device = torch.device(device)
+
+    def end_dit_streaming(self) -> None:
+        try:
+            streamer = getattr(self, "_dit_streamer", None)
+            if streamer is not None:
+                streamer.close()
+        finally:
+            self._dit_streamer = None
+            self._dit_streaming_device = None
+
+    def _model_ctx(self, streaming_prefetch_count: int | None) -> AbstractContextManager:
+        from contextlib import nullcontext
+
+        if streaming_prefetch_count is None:
             return nullcontext(self.dit)
+        device = getattr(self, "_dit_streaming_device", None)
+        if device is None:
+            return _streaming_model(self.dit, "blocks", torch.device("cuda"), streaming_prefetch_count)
+        if getattr(self, "_dit_streamer", None) is None:
+            self._dit_streamer = BlockStreamer(self.dit, "blocks", device, streaming_prefetch_count)
+        return nullcontext(self.dit)
 
 
     def _get_t5_prompt_embeds(
@@ -594,8 +605,8 @@ class LongCatVideoAvatarPipeline:
         empty_embeds = torch.zeros([cond_latents.shape[0], 1, model_max_length, 4096], device=device, dtype=dtype)
         # CRITICAL: _model_ctx(None) returns nullcontext(self.dit); the DiT module itself is not a context manager.
         model_context = self._model_ctx(self.streaming_prefetch_count)
-        with model_context as self.dit:
-            _, kv_cache_dict = self.dit(
+        with model_context as dit:
+            _, kv_cache_dict = dit(
                 hidden_states=cond_latents,
                 timestep=timestep,
                 encoder_hidden_states=empty_embeds,
@@ -1016,13 +1027,13 @@ class LongCatVideoAvatarPipeline:
         # CRITICAL: _model_ctx(None) returns nullcontext(self.dit); the DiT module itself is not a context manager.
         model_context = self._model_ctx(self.streaming_prefetch_count)
         with debug_profile.phase("denoising_loop", steps=len(timesteps), guidance=self.do_classifier_free_guidance):
-            with model_context as self.dit:
+            with model_context as dit:
                 with tqdm(total=len(timesteps), desc="Denoising") as progress_bar:
                     for i, t in enumerate(timesteps):
                         if self.interrupt:
                             continue
-                        if self.dit.lora_mix_config is not None:
-                            self.dit.set_lora_mix_step(i)
+                        if dit.lora_mix_config is not None:
+                            dit.set_lora_mix_step(i)
 
                         self._current_timestep = t
 
@@ -1031,7 +1042,7 @@ class LongCatVideoAvatarPipeline:
 
                         timestep = t.expand(latent_model_input.shape[0]).to(dit_dtype)
 
-                        noise_pred = self.dit(
+                        noise_pred = dit(
                             hidden_states=latent_model_input,
                             timestep=timestep,
                             encoder_hidden_states=prompt_embeds,
@@ -1041,7 +1052,7 @@ class LongCatVideoAvatarPipeline:
 
                         if self.do_classifier_free_guidance:
                             timestep_uncond = t.expand(latents.shape[0]).to(dit_dtype)
-                            noise_pred_uncond = self.dit(
+                            noise_pred_uncond = dit(
                                 hidden_states=latents,
                                 timestep=timestep_uncond,
                                 encoder_hidden_states=negative_prompt_embeds,
@@ -1287,13 +1298,13 @@ class LongCatVideoAvatarPipeline:
         # CRITICAL: _model_ctx(None) returns nullcontext(self.dit); the DiT module itself is not a context manager.
         model_context = self._model_ctx(self.streaming_prefetch_count)
         debug_profile.start_phase("denoising_loop", steps=len(timesteps), guidance=self.do_classifier_free_guidance)
-        with model_context as self.dit:
+        with model_context as dit:
             with tqdm(total=len(timesteps), desc="Denoising") as progress_bar:
                 for i, t in enumerate(timesteps):
                     if self.interrupt:
                         continue
-                    if self.dit.lora_mix_config is not None:
-                        self.dit.set_lora_mix_step(i)
+                    if dit.lora_mix_config is not None:
+                        dit.set_lora_mix_step(i)
 
                     self._current_timestep = t
 
@@ -1306,7 +1317,7 @@ class LongCatVideoAvatarPipeline:
 
                     if self.do_classifier_free_guidance and ref_target_masks is not None:
                         # Multitalk mode with CFG
-                        noise_pred_uncond_text = self.dit(
+                        noise_pred_uncond_text = dit(
                                 hidden_states=latent_model_input[:1],
                                 timestep=timestep[:1],
                                 encoder_hidden_states=prompt_embeds[:1],
@@ -1315,7 +1326,7 @@ class LongCatVideoAvatarPipeline:
                                 audio_embs=audio_cond_embs[:audio_num],
                                 ref_target_masks=ref_target_masks
                             )
-                        noise_pred_cond = self.dit(
+                        noise_pred_cond = dit(
                                 hidden_states=latent_model_input[1:],
                                 timestep=timestep[1:],
                                 encoder_hidden_states=prompt_embeds[1:],
@@ -1328,7 +1339,7 @@ class LongCatVideoAvatarPipeline:
                     else:
                         # Singletalk mode
                         # Multitalk mode without CFG (e.g. use_distill with scale=1.0)
-                        noise_pred = self.dit(
+                        noise_pred = dit(
                             hidden_states=latent_model_input,
                             timestep=timestep,
                             encoder_hidden_states=prompt_embeds,
@@ -1343,7 +1354,7 @@ class LongCatVideoAvatarPipeline:
                         timestep_uncond = timestep_uncond.unsqueeze(-1).repeat(1, latent_model_input.shape[2])
                         timestep_uncond[:, :1] = 0
 
-                        noise_pred_uncond = self.dit(
+                        noise_pred_uncond = dit(
                             hidden_states=latents,
                             timestep=timestep_uncond,
                             encoder_hidden_states=negative_prompt_embeds,
@@ -1650,13 +1661,13 @@ class LongCatVideoAvatarPipeline:
         # CRITICAL: _model_ctx(None) returns nullcontext(self.dit); the DiT module itself is not a context manager.
         model_context = self._model_ctx(self.streaming_prefetch_count)
         debug_profile.start_phase("denoising_loop", steps=len(timesteps), guidance=self.do_classifier_free_guidance)
-        with model_context as self.dit:
+        with model_context as dit:
             with tqdm(total=len(timesteps), desc="Denoising") as progress_bar:
                 for i, t in enumerate(timesteps):
                     if self.interrupt:
                         continue
-                    if self.dit.lora_mix_config is not None:
-                        self.dit.set_lora_mix_step(i)
+                    if dit.lora_mix_config is not None:
+                        dit.set_lora_mix_step(i)
 
                     self._current_timestep = t
 
@@ -1670,7 +1681,7 @@ class LongCatVideoAvatarPipeline:
 
                     if self.do_classifier_free_guidance and ref_target_masks is not None:
                         # Multitalk mode with CFG
-                        noise_pred_uncond_text = self.dit(
+                        noise_pred_uncond_text = dit(
                             hidden_states=latent_model_input[:1],
                             timestep=timestep[:1],
                             encoder_hidden_states=prompt_embeds[:1],
@@ -1683,7 +1694,7 @@ class LongCatVideoAvatarPipeline:
                             mask_frame_range=mask_frame_range,
                             ref_target_masks=ref_target_masks
                         )
-                        noise_pred_cond = self.dit(
+                        noise_pred_cond = dit(
                             hidden_states=latent_model_input[1:],
                             timestep=timestep[1:],
                             encoder_hidden_states=prompt_embeds[1:],
@@ -1700,7 +1711,7 @@ class LongCatVideoAvatarPipeline:
                     else:
                         # Singletalk mode
                         # Multitalk mode without CFG (e.g. use_distill with scale=1.0)
-                        noise_pred = self.dit(
+                        noise_pred = dit(
                             hidden_states=latent_model_input,
                             timestep=timestep,
                             encoder_hidden_states=prompt_embeds,
@@ -1720,7 +1731,7 @@ class LongCatVideoAvatarPipeline:
                         if not use_kv_cache:
                             timestep_uncond[:, :num_cond_latents] = 0
 
-                        noise_pred_uncond = self.dit(
+                        noise_pred_uncond = dit(
                             hidden_states=latents,
                             timestep=timestep_uncond,
                             encoder_hidden_states=negative_prompt_embeds,

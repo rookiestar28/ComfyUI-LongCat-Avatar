@@ -374,13 +374,17 @@ class LongCatVideoAvatarTransformer3DModel(
         self.disable_all_loras()
 
         module_loras = {}  # {module_name: [lora1, lora2, ...]}
-        model_device = next(self.parameters()).device
+        streamer = getattr(self, "_longcat_block_streamer", None)
+        model_device = torch.device("cpu") if streamer is not None else next(self.parameters()).device
         model_dtype = next(self.parameters()).dtype
 
         for lora_key in lora_key_list:
             if lora_key in self.lora_dict:
                 for lora in self.lora_dict[lora_key].loras:
-                    lora.to(model_device, dtype=model_dtype, non_blocking=True)
+                    # The sampler restores LoRA selection before streaming cleanup.
+                    # Rewrapping forwards must leave event-owned weights with the streamer.
+                    if streamer is None or not streamer.owns_lora(lora):
+                        lora.to(model_device, dtype=model_dtype, non_blocking=True)
                     module_name = lora.lora_name.replace("lora___lorahyphen___", "").replace("___lorahyphen___", ".")
                     if module_name not in module_loras:
                         module_loras[module_name] = []
@@ -411,12 +415,15 @@ class LongCatVideoAvatarTransformer3DModel(
                 return org_output
 
             total_lora_output = 0
+            streamer = getattr(self, "_longcat_block_streamer", None)
             for lora in loras:
                 if lora.use_lora:
-                    if self._module_needs_move(lora.lora_down, target_device, weight_dtype):
-                        lora.lora_down.to(target_device, dtype=weight_dtype, non_blocking=True)
-                    if self._module_needs_move(lora.lora_up, target_device, weight_dtype):
-                        lora.lora_up.to(target_device, dtype=weight_dtype, non_blocking=True)
+                    streamed = streamer is not None and streamer.prepare_lora(lora, weight_dtype)
+                    if not streamed:
+                        if self._module_needs_move(lora.lora_down, target_device, weight_dtype):
+                            lora.lora_down.to(target_device, dtype=weight_dtype, non_blocking=True)
+                        if self._module_needs_move(lora.lora_up, target_device, weight_dtype):
+                            lora.lora_up.to(target_device, dtype=weight_dtype, non_blocking=True)
 
                     # 2. 执行 LoRA 计算
                     lx = lora.lora_down(x)
@@ -425,6 +432,9 @@ class LongCatVideoAvatarTransformer3DModel(
 
                     total_lora_output += lora_output
 
+                    # The streamer retains device copies until the block's compute event completes.
+                    if streamed:
+                        continue
                     # CRITICAL: block_num=0 is the full-load path; do not offload LoRA per forward or PCIe transfers starve the GPU.
                     if offload_after_forward:
                         lora.lora_down.to("cpu", non_blocking=True)
@@ -469,9 +479,11 @@ class LongCatVideoAvatarTransformer3DModel(
                 module.forward = module.org_forward
                 delattr(module, 'org_forward')
 
+        streamer = getattr(self, "_longcat_block_streamer", None)
         for lora_key, lora_network in self.lora_dict.items():
             for lora in lora_network.loras:
-                lora.to("cpu")
+                if streamer is None or not streamer.owns_lora(lora):
+                    lora.to("cpu")
 
         self.active_loras.clear()
 

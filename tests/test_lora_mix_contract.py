@@ -605,7 +605,7 @@ class LoraMixStepTests(unittest.TestCase):
 class LoraMixHookTests(unittest.TestCase):
     """Upstream 58eb336 pipeline: each denoising loop calls ``set_lora_mix_step(i)`` after the interrupt check."""
 
-    HOOK = _stmt("if self.dit.lora_mix_config is not None:\n    self.dit.set_lora_mix_step(i)")
+    HOOK = _stmt("if dit.lora_mix_config is not None:\n    dit.set_lora_mix_step(i)")
 
     def test_each_generate_method_has_exactly_one_guarded_hook_right_after_the_interrupt_check(self):
         for name in LOOP_METHODS:

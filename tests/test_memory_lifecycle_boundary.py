@@ -156,6 +156,24 @@ class MemoryLifecycleBoundaryTests(unittest.TestCase):
         free_call = next(call for call in host.calls if call[0] == "free_memory")
         self.assertEqual(free_call[1], 90 + host.reserve)
 
+    def test_streaming_lease_passes_bounded_estimate_before_any_placement(self):
+        model = FakePipeline()
+        non_block = FakeTensor(3)
+        block_tensors = [FakeTensor(elements) for elements in (4, 8, 16, 24)]
+        model.dit = FakeModule(parameters=(non_block, *block_tensors))
+        model.dit.blocks = [FakeModule(parameters=(tensor,)) for tensor in block_tensors]
+        host = FakeHost()
+
+        def check_placement(device):
+            if device == "cuda:0":
+                self.assertIn(("free_memory", 124 + host.reserve, "cuda:0"), host.calls)
+
+        model.vae_to = check_placement
+        plan = build_runtime_plan("cuda:0", 1, "cpu")
+        self.assertEqual(estimate_longcat_memory(model).total_owned_bytes, 132)
+        with open_runtime_lease(model, plan, bridge=host.bridge()) as lease:
+            self.assertEqual(lease.snapshot.required_bytes, 124 + host.reserve)
+
     def test_cuda_vae_residency_policy_survives_eager_cleanup(self):
         model = FakePipeline()
         plan = build_runtime_plan("cuda:2", 0, "cuda")

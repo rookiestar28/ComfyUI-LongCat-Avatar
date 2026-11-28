@@ -1,297 +1,362 @@
-"""Layer streaming wrapper for memory-efficient inference.
-Keeps most transformer/decoder layers on CPU pinned memory and streams them
-to GPU on demand, using a secondary CUDA stream to prefetch upcoming layers
-so that data transfer overlaps with compute.
-General-purpose: works with any ``nn.Module`` whose forward iterates over a
-``nn.ModuleList`` attribute (e.g. ``transformer_blocks``, ``layers``).
-Each layer is evicted back to CPU immediately after its forward completes,
-and prefetch uses modular indexing so the last layer's prefetch wraps around
-to prepare early layers for the next forward pass.
-Example
--------
->>> model = build_my_model(device=torch.device("cpu"))
->>> model = LayerStreamingWrapper(
-...     model,
-...     layers_attr="transformer_blocks",
-...     target_device=torch.device("cuda:0"),
-...     prefetch_count=2,
-... )
->>> out = model(inputs)            # hooks handle layer streaming
->>> model.teardown()               # move everything back to CPU
-"""
+"""Bounded DiT block placement and event-synchronized CUDA look-ahead."""
 
 from __future__ import annotations
 
-import functools
-import itertools
+from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, field
 import logging
-from typing import Any,TypeVar
+import os
+from threading import Lock
+from typing import Any
+
 import torch
 from torch import nn
-from contextlib import contextmanager
-from collections.abc import Iterator
+
+from .performance_contract import effective_prefetch_count, streamed_lora_modules
+
 
 logger = logging.getLogger(__name__)
-_M = TypeVar("_M", bound=torch.nn.Module)
-T = TypeVar("T")
+STREAMING_PINNED_RAM_FRACTION = 0.40
+_PIN_LOCK = Lock()
+_PLUGIN_PINNED_BYTES = 0
 
 
-# LayerStreamingWrapper from https://github.com/Lightricks/LTX-2
+def _resolve_blocks(model: nn.Module, layers_attr: str | list[str]) -> list[nn.Module]:
+    blocks = []
+    for path in [layers_attr] if isinstance(layers_attr, str) else layers_attr:
+        group: Any = model
+        for part in path.split("."):
+            group = getattr(group, part)
+        if not isinstance(group, nn.ModuleList):
+            raise TypeError(f"Expected nn.ModuleList at {path!r}")
+        blocks.extend(group)
+    if not blocks:
+        raise ValueError("Layer streaming requires at least one block")
+    return blocks
 
-class SimpleLayerStreamingWrapper_Dual(nn.Module):
-    """简化版层流式处理包装器，支持多模块卸载"""
 
-    def __init__(
-        self,
-        model: nn.Module,
-        layers_attrs: list[str],  # 修改为列表，支持多个模块路径
-        target_device: torch.device,
-        active_count: int = 1,
-    ) -> None:
-        super().__init__()
-        self._model = model
-        self._layers_attrs = layers_attrs
-        self._target_device = target_device
-        self._active_count = active_count
+def _tensors(module: nn.Module) -> Iterator[torch.Tensor]:
+    yield from module.parameters()
+    yield from module.buffers()
 
-        # 解析并存储所有需要卸载的模块
-        self._layer_groups: list[nn.ModuleList] = []
-        self._stores: list[_SimpleLayerStore] = []
-        self._hook_handles: list[Any] = []
 
-        for attr in self._layers_attrs:
-            layers = _resolve_attr(model, attr)
-            self._layer_groups.append(layers)
-            self._stores.append(_SimpleLayerStore(layers, self._target_device))
+def _pin_budget() -> int:
+    try:
+        import psutil
+    except ImportError:
+        return 0
+    try:
+        return max(0, int(psutil.virtual_memory().total * STREAMING_PINNED_RAM_FRACTION))
+    except (psutil.Error, OSError, RuntimeError, AttributeError, TypeError, ValueError, OverflowError):
+        return 0
 
-        # 将非层参数移到GPU
-        self._move_non_layer_params_to_gpu()
 
-        # 为所有模块组注册钩子
-        self._register_simple_hooks()
+def _reserve_pin(size: int, budget: int) -> bool:
+    global _PLUGIN_PINNED_BYTES
+    with _PIN_LOCK:
+        if _PLUGIN_PINNED_BYTES + size > budget:
+            return False
+        _PLUGIN_PINNED_BYTES += size
+        return True
 
-    def _move_non_layer_params_to_gpu(self) -> None:
-        """移动非层参数到GPU，排除所有需要流式卸载的模块参数"""
-        layer_tensor_ids = set()
-        # 收集所有卸载模块的参数 ID
-        for layers in self._layer_groups:
-            for layer in layers:
-                for t in itertools.chain(layer.parameters(), layer.buffers()):
-                    layer_tensor_ids.add(id(t))
 
-        for p in self._model.parameters():
-            if id(p) not in layer_tensor_ids:
-                p.data = p.data.to(self._target_device)
-        for b in self._model.buffers():
-            if id(b) not in layer_tensor_ids:
-                b.data = b.data.to(self._target_device)
-    def forward(self, *args: Any, **kwargs: Any) -> Any:
-        return self._model(*args, **kwargs)
+def _release_pin(size: int) -> None:
+    global _PLUGIN_PINNED_BYTES
+    with _PIN_LOCK:
+        _PLUGIN_PINNED_BYTES -= size
 
-    def __getattr__(self, name: str) -> Any:
-        """代理属性访问到原始模型"""
+
+@dataclass
+class _HostTensor:
+    tensor: torch.Tensor
+    source: torch.Tensor
+    owns_pin: bool = False
+
+
+@dataclass
+class _Allocation:
+    tensors: tuple[torch.Tensor, ...]
+    copy_done: Any = None
+    variants: dict[tuple[int, torch.dtype], torch.Tensor] = field(default_factory=dict)
+
+
+class BlockStreamer:
+    """Own hooks, host copies and at most the current block plus its look-ahead."""
+
+    def __init__(self, model: nn.Module, layers_attr: str | list[str], target_device: torch.device, prefetch_count: int):
+        self.model = model
+        self.blocks = _resolve_blocks(model, layers_attr)
+        self.depth = effective_prefetch_count(len(self.blocks), prefetch_count)
+        self.capacity = 1 + self.depth
+        self.cuda = target_device.type == "cuda" and torch.cuda.is_available()
+        self.device = target_device if self.cuda else torch.device("cpu")
+        self.copy_stream = None
+        self.events_supported = self.cuda
+        self.warned = False
+        self.closed = False
+        self.started = False
+        self.executing: int | None = None
+        self.hooks: list[Any] = []
+        self.host: list[list[_HostTensor]] = []
+        self.non_block: list[_HostTensor] = []
+        self.ready: dict[int, _Allocation] = {}
+        self.pending: deque[tuple[Any, _Allocation]] = deque()
+        self.lora_indices: dict[int, int] = {}
+        self.tensor_indices: list[dict[int, int]] = []
+        self.pinned_bytes = 0
+        self.budget = 0
+
+        if self.depth != prefetch_count:
+            logger.info("block_num=%s effective prefetch=%s (%s blocks)", prefetch_count, self.depth, len(self.blocks))
         try:
-            # 首先尝试从包装器自身获取属性
-            return super().__getattr__(name)
-        except AttributeError:
-            # 如果失败，则从原始模型获取
-            return getattr(self._model, name)
+            self._open()
+        except BaseException:
+            self.close()
+            raise
 
-    def _register_simple_hooks(self) -> None:
-        """为所有模块组注册简单的加载/释放钩子"""
-        # 遍历每一个模块组及其对应的 Store
-        for layers, store in zip(self._layer_groups, self._stores):
-            idx_map = {id(layer): idx for idx, layer in enumerate(layers)}
+    def _warn_once(self, reason: str) -> None:
+        if not self.warned:
+            logger.warning("DiT streaming uses synchronous placement: %s", reason)
+            self.warned = True
 
-            def _pre_hook(module: nn.Module, input, *, idx: int, s: _SimpleLayerStore):
-                # 加载当前层到GPU
-                s.load_layer_to_gpu(idx, module)
-                # 记录流，防止内存被提前回收
-                for param in itertools.chain(module.parameters(), module.buffers()):
-                    param.data.record_stream(torch.cuda.current_stream(self._target_device))
+    def _open(self) -> None:
+        if getattr(self.model, "_longcat_block_streamer", None) is not None:
+            raise RuntimeError("the DiT already has a block streamer")
+        self.model._longcat_block_streamer = self
+        if self.cuda:
+            try:
+                # CUDA events are initialized on record, not on construction.
+                torch.cuda.Event().record(torch.cuda.current_stream(self.device))
+            except RuntimeError:
+                self.events_supported = False
+                self._warn_once("CUDA event unavailable")
+            if self.events_supported and os.environ.get("LONGCAT_STREAMING_ASYNC") != "0":
+                try:
+                    self.copy_stream = torch.cuda.Stream(device=self.device)
+                    self.budget = _pin_budget()
+                except RuntimeError:
+                    self._warn_once("CUDA copy stream unavailable")
+        if self.copy_stream is None:
+            self._warn_once("async streaming is disabled or CUDA is unavailable")
 
-            def _post_hook(module: nn.Module, input, output, *, idx: int, s: _SimpleLayerStore):
-                # 处理完后立即将层移回CPU
-                s.unload_layer_from_gpu(idx, module)
+        groups = [list(_tensors(block)) for block in self.blocks]
+        for index, lora in streamed_lora_modules(self.model):
+            if index is not None and index < len(groups):
+                self.lora_indices[id(lora)] = index
+                groups[index].extend(_tensors(lora.lora_down))
+                groups[index].extend(_tensors(lora.lora_up))
 
-            for layer in layers:
-                idx = idx_map[id(layer)]
-                # 使用 functools.partial 将对应的 store 实例传入钩子
-                pre_hook = layer.register_forward_pre_hook(functools.partial(_pre_hook, idx=idx, s=store))
-                post_hook = layer.register_forward_hook(functools.partial(_post_hook, idx=idx, s=store))
-                self._hook_handles.extend((pre_hook, post_hook))
+        assigned: set[int] = set()
+        for tensors in groups:
+            unique = {id(tensor): tensor for tensor in tensors}
+            if assigned.intersection(unique):
+                raise ValueError("a streamed tensor cannot belong to multiple blocks")
+            assigned.update(unique)
+            self.tensor_indices.append({key: position for position, key in enumerate(unique)})
+            block_host: list[_HostTensor] = []
+            self.host.append(block_host)
+            for tensor in unique.values():
+                original = tensor.data
+                if original.device.type != "cpu":
+                    raise ValueError("streaming requires CPU-backed block weights")
+                block_host.append(_HostTensor(tensor, original))
 
-    def teardown(self) -> None:
-        # CRITICAL: remove streaming hooks; otherwise every segment stacks hooks and slows denoising.
-        for handle in self._hook_handles:
+        for tensor in _tensors(self.model):
+            if id(tensor) not in assigned:
+                original = tensor.data
+                self.non_block.append(_HostTensor(tensor, original))
+                tensor.data = original.to(self.device)
+
+        for index, block in enumerate(self.blocks):
+            self.hooks.append(block.register_forward_pre_hook(lambda module, args, i=index: self._before(i)))
+            self.hooks.append(
+                block.register_forward_hook(lambda module, args, result, i=index: self._after(i, result), always_call=True)
+            )
+
+    def _prepare_host_block(self, block_host: list[_HostTensor]) -> None:
+        if self.copy_stream is None:
+            return
+        for entry in block_host:
+            source = entry.source
+            if source.is_pinned():
+                continue
+            size = source.numel() * source.element_size()
+            if not _reserve_pin(size, self.budget):
+                self._warn_once("the plugin pin budget is unavailable or exhausted")
+                return
+            try:
+                pinned = source.pin_memory()
+            except BaseException as exc:
+                _release_pin(size)
+                if not isinstance(exc, (RuntimeError, OSError)):
+                    raise
+                self._warn_once("unable to pin block weights")
+                return
+            entry.source = pinned
+            entry.tensor.data = pinned
+            entry.owns_pin = True
+            self.pinned_bytes += size
+
+    def _reclaim(self, *, wait: bool = False) -> None:
+        while self.pending:
+            event = self.pending[0][0]
+            if not event.query():
+                if not wait:
+                    return
+                event.synchronize()
+                wait = False
+            self.pending.popleft()
+
+    def _full(self) -> bool:
+        return len(self.ready) + len(self.pending) >= self.capacity
+
+    def _load(self, index: int, *, force_sync: bool = False) -> None:
+        if index in self.ready or self._full():
+            raise RuntimeError("no free DiT block slot for placement")
+        entries = self.host[index]
+        async_copy = self.copy_stream is not None and not force_sync and all(e.source.is_pinned() for e in entries)
+        event = torch.cuda.Event() if async_copy else None
+        # Keep every successful allocation owned even if a later tensor copy raises.
+        allocation = _Allocation((), event)
+        self.ready[index] = allocation
+        copied = []
+        with torch.cuda.stream(self.copy_stream) if async_copy else nullcontext():
+            try:
+                for entry in entries:
+                    placed = entry.source.to(self.device, non_blocking=async_copy)
+                    copied.append(placed)
+                    entry.tensor.data = placed
+            finally:
+                allocation.tensors = tuple(copied)
+            if event is not None:
+                event.record(self.copy_stream)
+
+    def _look_ahead(self, index: int, *, ensure_next: bool = False) -> None:
+        for offset in range(1, self.depth + 1):
+            future = (index + offset) % len(self.blocks)
+            if future in self.ready:
+                continue
+            self._reclaim(wait=ensure_next and offset == 1 and self._full())
+            if self._full():
+                return
+            self._load(future)
+
+    def _before(self, index: int) -> None:
+        self._reclaim()
+        if not self.started:
+            self.started = True
+            for entries in self.host:
+                self._prepare_host_block(entries)
+            for offset in range(self.capacity):
+                self._load((index + offset) % len(self.blocks), force_sync=True)
+        elif index not in self.ready:
+            window = {(index + offset) % len(self.blocks) for offset in range(self.capacity)}
+            for speculative in tuple(self.ready):
+                if speculative not in window:
+                    discarded = self.ready[speculative]
+                    if discarded.copy_done is not None:
+                        discarded.copy_done.synchronize()
+                    for entry in self.host[speculative]:
+                        entry.tensor.data = entry.source
+                    del self.ready[speculative]
+                    del discarded
+            if self._full():
+                self._reclaim(wait=True)
+            self._load(index, force_sync=True)
+        allocation = self.ready[index]
+        if allocation.copy_done is not None:
+            # The side-stream writes must finish before compute reads block weights.
+            torch.cuda.current_stream(self.device).wait_event(allocation.copy_done)
+        self._look_ahead(index)
+        self.executing = index
+
+    def _after(self, index: int, result: Any) -> None:
+        if self.executing != index:
+            return
+        self.executing = None
+        allocation = self.ready[index]
+        event = None
+        if self.cuda:
+            stream = torch.cuda.current_stream(self.device)
+            if self.events_supported:
+                event = torch.cuda.Event()
+                event.record(stream)
+            else:
+                stream.synchronize()
+        for entry in self.host[index]:
+            entry.tensor.data = entry.source
+        # Hold the GPU tensors until the last compute reader finishes. Returning
+        # them earlier can corrupt weights when the side stream reuses memory.
+        if event is not None:
+            self.pending.append((event, allocation))
+        del self.ready[index]
+        del allocation
+        if result is not None:
+            self._look_ahead(index, ensure_next=True)
+
+    def prepare_lora(self, lora: Any, dtype: torch.dtype) -> bool:
+        index = self.lora_indices.get(id(lora))
+        if index is None or index != self.executing:
+            return False
+        allocation = self.ready[index]
+        for module in (lora.lora_down, lora.lora_up):
+            for tensor in _tensors(module):
+                position = self.tensor_indices[index][id(tensor)]
+                source = allocation.tensors[position]
+                if source.dtype == dtype:
+                    tensor.data = source
+                    continue
+                key = (position, dtype)
+                if key not in allocation.variants:
+                    allocation.variants[key] = source.to(dtype=dtype)
+                tensor.data = allocation.variants[key]
+        return True
+
+    def owns_lora(self, lora: Any) -> bool:
+        return id(lora) in self.lora_indices
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        # Keep every asynchronous allocation owned if the barrier itself fails.
+        if self.cuda and (self.ready or self.pending or self.non_block):
+            torch.cuda.synchronize(self.device)
+        for handle in self.hooks:
             handle.remove()
-        self._hook_handles.clear()
-        self._model.to("cpu")
+        self.hooks.clear()
+        for entries in (*self.host, self.non_block):
+            for entry in entries:
+                source = entry.source
+                if not entry.owns_pin:
+                    entry.tensor.data = source
+                    continue
+                size = source.numel() * source.element_size()
+                pageable = torch.empty_like(source, pin_memory=False).copy_(source)
+                entry.tensor.data = pageable
+                entry.source = pageable
+                entry.owns_pin = False
+                del source
+                _release_pin(size)
+                self.pinned_bytes -= size
+        self.ready.clear()
+        self.pending.clear()
+        self.host.clear()
+        self.non_block.clear()
+        self.copy_stream = None
+        if getattr(self.model, "_longcat_block_streamer", None) is self:
+            del self.model._longcat_block_streamer
+        self.closed = True
+
 
 @contextmanager
 def _streaming_model(
-    model: _M,
-    layers_attr,  # 允许接收 str 或 list[str]
-    target_device: torch.device,
-    prefetch_count: int,
-) -> Iterator[_M]:
-    """Wrap *model* with :class:`LayerStreamingWrapper`, yield it, then tear down."""
-    # 根据传入的 layers_attr 类型自动路由到对应的 Wrapper
-    if isinstance(layers_attr, list):
-        wrapped = SimpleLayerStreamingWrapper_Dual(
-            model,
-            layers_attrs=layers_attr,
-            target_device=target_device,
-            active_count=prefetch_count,
-        )
-    else:
-        wrapped = SimpleLayerStreamingWrapper(
-            model,
-            layers_attr=layers_attr,
-            target_device=target_device,
-            active_count=prefetch_count,
-        )
-
+    model: nn.Module, layers_attr: str | list[str], target_device: torch.device, prefetch_count: int
+) -> Iterator[nn.Module]:
+    """Place blocks for the lifetime of this context and yield the original DiT."""
+    streamer = BlockStreamer(model, layers_attr, target_device, prefetch_count)
     try:
-        yield wrapped  # type: ignore[misc]
+        yield model
     finally:
-        wrapped.teardown()
-
-
-
-@contextmanager
-def _streaming_model_(
-    model: _M,
-    layers_attr: str,
-    target_device: torch.device,
-    prefetch_count: int,
-) -> Iterator[_M]:
-    """Wrap *model* with :class:`LayerStreamingWrapper`, yield it, then tear down."""
-    wrapped = SimpleLayerStreamingWrapper(
-        model,
-        layers_attr=layers_attr,
-        target_device=target_device,
-        active_count=prefetch_count,
-    )
-    try:
-        yield wrapped  # type: ignore[misc]
-    finally:
-        wrapped.teardown()
-
-
-def _resolve_attr(module: nn.Module, dotted_path: str) -> nn.ModuleList:
-    """Resolve a dotted attribute path like ``'model.language_model.layers'``."""
-    obj: Any = module
-    for part in dotted_path.split("."):
-        obj = getattr(obj, part)
-    if not isinstance(obj, nn.ModuleList):
-        raise TypeError(f"Expected nn.ModuleList at '{dotted_path}', got {type(obj).__name__}")
-    return obj
-
-# edit from LayerStreamingWrapper from https://github.com/Lightricks/LTX-2
-
-class _SimpleLayerStore:
-    """简化版层存储，支持按需加载和立即释放"""
-
-    def __init__(self, layers: nn.ModuleList, target_device: torch.device) -> None:
-        self.target_device = target_device
-        self.num_layers = len(layers)
-
-        # 保留CPU端的原始参数引用
-        self._cpu_params: list[dict[str, torch.Tensor]] = []
-        for layer in layers:
-            cpu_copy = {}
-            for name, tensor in itertools.chain(layer.named_parameters(), layer.named_buffers()):
-                cpu_copy[name] = tensor.data.cpu()  # 保留在CPU上
-            self._cpu_params.append(cpu_copy)
-
-    def load_layer_to_gpu(self, idx: int, layer: nn.Module) -> None:
-        """将指定层加载到GPU"""
-        for name, param in itertools.chain(layer.named_parameters(), layer.named_buffers()):
-            if name in self._cpu_params[idx]:
-                param.data = self._cpu_params[idx][name].to(self.target_device)
-
-    def unload_layer_from_gpu(self, idx: int, layer: nn.Module) -> None:
-        """将指定层从GPU卸载回CPU"""
-        for name, param in itertools.chain(layer.named_parameters(), layer.named_buffers()):
-            if name in self._cpu_params[idx]:
-                param.data = self._cpu_params[idx][name]  # 恢复为CPU副本
-
-
-class SimpleLayerStreamingWrapper(nn.Module):
-    """简化版层流式处理包装器"""
-
-    def __init__(
-        self,
-        model: nn.Module,
-        layers_attr: str,
-        target_device: torch.device,
-        active_count: int = 1,  # 同时激活的层数量
-    ) -> None:
-        super().__init__()
-        self._model = model
-        self._layers = _resolve_attr(model, layers_attr)
-        self._target_device = target_device
-        self._active_count = active_count
-        self._store = _SimpleLayerStore(self._layers, self._target_device)
-        self._hook_handles: list[Any] = []
-
-        # 将非层参数移到GPU
-        self._move_non_layer_params_to_gpu()
-
-        # 注册钩子
-        self._register_simple_hooks()
-
-    def _move_non_layer_params_to_gpu(self) -> None:
-        """移动非层参数到GPU"""
-        layer_tensor_ids = set()
-        for layer in self._layers:
-            for t in itertools.chain(layer.parameters(), layer.buffers()):
-                layer_tensor_ids.add(id(t))
-
-        for p in self._model.parameters():
-            if id(p) not in layer_tensor_ids:
-                p.data = p.data.to(self._target_device)
-        for b in self._model.buffers():
-            if id(b) not in layer_tensor_ids:
-                b.data = b.data.to(self._target_device)
-
-    def _register_simple_hooks(self) -> None:
-        """注册简单的加载/释放钩子"""
-        idx_map = {id(layer): idx for idx, layer in enumerate(self._layers)}
-
-        def _pre_hook(module: nn.Module, input, *, idx: int):
-            # 加载当前层到GPU
-            self._store.load_layer_to_gpu(idx, module)
-            # 记录流，防止内存被提前回收
-            for param in itertools.chain(module.parameters(), module.buffers()):
-                param.data.record_stream(torch.cuda.current_stream(self._target_device))
-
-        def _post_hook(module: nn.Module, input, output, *, idx: int):
-            # 处理完后立即将层移回CPU
-            self._store.unload_layer_from_gpu(idx, module)
-
-        for layer in self._layers:
-            idx = idx_map[id(layer)]
-            pre_hook = layer.register_forward_pre_hook(functools.partial(_pre_hook, idx=idx))
-            post_hook = layer.register_forward_hook(functools.partial(_post_hook, idx=idx))
-            self._hook_handles.extend((pre_hook, post_hook))
-
-    def teardown(self) -> None:
-        # CRITICAL: remove streaming hooks; otherwise every segment stacks hooks and slows denoising.
-        for handle in self._hook_handles:
-            handle.remove()
-        self._hook_handles.clear()
-        self._model.to("cpu")
-
-    def forward(self, *args: Any, **kwargs: Any) -> Any:
-        return self._model(*args, **kwargs)
-
-    def __getattr__(self, name: str) -> Any:
-        """代理属性访问到原始模型"""
-        try:
-            # 首先尝试从包装器自身获取属性
-            return super().__getattr__(name)
-        except AttributeError:
-            # 如果失败，则从原始模型获取
-            return getattr(self._model, name)
+        streamer.close()

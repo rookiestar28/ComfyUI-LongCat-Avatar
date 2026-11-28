@@ -8,12 +8,19 @@ own placement and cleanup without claiming host registration or dynamic pins.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from enum import Enum
 import threading
 from typing import Any, Callable
 
-from .performance_contract import AvatarRuntimePlan, apply_runtime_plan, cleanup_runtime_plan
+from .performance_contract import (
+    AvatarRuntimePlan,
+    apply_runtime_plan,
+    cleanup_runtime_plan,
+    effective_prefetch_count,
+    streamed_lora_modules,
+)
 
 
 class MemoryOwnership(str, Enum):
@@ -162,10 +169,9 @@ def _tensor_bytes(tensor: Any) -> int:
         raise TypeError(f"Cannot account tensor-like object of type {type(tensor).__name__}.") from exc
 
 
-def _unique_module_bytes(module: Any, seen: set[int]) -> int:
+def _unique_module_tensors(module: Any, seen: set[int]) -> Iterator[Any]:
     if module is None:
-        return 0
-    total = 0
+        return
     for iterator_name in ("parameters", "buffers"):
         iterator_factory = getattr(module, iterator_name, None)
         if not callable(iterator_factory):
@@ -179,17 +185,47 @@ def _unique_module_bytes(module: Any, seen: set[int]) -> int:
             if identity in seen:
                 continue
             seen.add(identity)
-            total += _tensor_bytes(tensor)
-    return total
+            yield tensor
 
 
-def estimate_longcat_memory(model: Any) -> LongCatMemoryEstimate:
+def _unique_module_bytes(module: Any, seen: set[int]) -> int:
+    return sum(_tensor_bytes(tensor) for tensor in _unique_module_tensors(module, seen))
+
+
+# A slot can retain activation-dtype variants common to linear projections
+# until the block completes. Include every variant other than its original.
+_LORA_ACTIVATION_DTYPE_BYTES = {"torch.float16": 2, "torch.bfloat16": 2, "torch.float32": 4, "torch.float64": 8}
+
+
+def _streaming_lora_bytes(dit: Any, blocks: Any, capacity: int, seen: set[int]) -> int:
+    block_bytes = [0] * len(blocks)
+    legacy_extra = 0
+    for index, lora in streamed_lora_modules(dit):
+        for module in (lora.lora_down, lora.lora_up):
+            for tensor in _unique_module_tensors(module, seen):
+                if index is not None and index < len(blocks):
+                    variant_bytes = sum(
+                        size for dtype, size in _LORA_ACTIVATION_DTYPE_BYTES.items() if dtype != str(tensor.dtype)
+                    )
+                    block_bytes[index] += _tensor_bytes(tensor) + tensor.numel() * variant_bytes
+                else:
+                    legacy_extra += tensor.numel() * max(int(tensor.element_size()), max(_LORA_ACTIVATION_DTYPE_BYTES.values()))
+    return capacity * max(block_bytes) + legacy_extra
+
+
+def estimate_longcat_memory(model: Any, streaming_prefetch: int | None = None) -> LongCatMemoryEstimate:
     """Conservatively account all LongCat-owned weights without host ownership."""
 
     seen: set[int] = set()
     dit = getattr(model, "dit", None)
-    dit_bytes = _unique_module_bytes(dit, seen)
-    lora_bytes = 0
+    blocks = getattr(dit, "blocks", None)
+    block_bytes = streamed_lora_bytes = 0
+    if streaming_prefetch is not None and blocks:
+        capacity = 1 + effective_prefetch_count(len(blocks), streaming_prefetch)
+        block_bytes = capacity * max(_unique_module_bytes(block, seen) for block in blocks)
+        streamed_lora_bytes = _streaming_lora_bytes(dit, blocks, capacity, seen)
+    dit_bytes = block_bytes + _unique_module_bytes(dit, seen)
+    lora_bytes = streamed_lora_bytes
     lora_dict = getattr(dit, "lora_dict", {}) if dit is not None else {}
     if isinstance(lora_dict, dict):
         for lora_network in lora_dict.values():
@@ -288,7 +324,7 @@ class RuntimeLease:
         )
 
         try:
-            estimate = estimate_longcat_memory(self._model)
+            estimate = estimate_longcat_memory(self._model, self._plan.streaming_prefetch_count)
             pressure = self._bridge.prepare(estimate.total_owned_bytes, self._plan.device)
             self._lifecycle._update(
                 required_bytes=pressure.required_bytes,

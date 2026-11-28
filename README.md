@@ -15,6 +15,14 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
+<summary><strong>DiT block streaming prefetch</strong></summary>
+
+- Streaming now prefetches the configured number of blocks and transfers block LoRA weights with their projections. Higher prefetch depths can improve throughput at the cost of more VRAM.
+
+</details>
+
+<details>
+
 <summary><strong>ComfyUI Core 0.46 compatibility and reliability update in 1.0.0</strong></summary>
 
 - The Model node's weight menu shows all five weight modes when it opens at the tested node size, and it still scrolls when more choices are available.
@@ -474,7 +482,7 @@ If `p_box` is empty, the node still builds audio conditioning, but it does not p
 - `ref_img_index`: integer frame index for the reference image insertion/attention anchor used during continuation. It defaults to 10; official guidance commonly uses values in the 0 to 24 range for consistency.
 - `mask_frame_range`: integer radius around `ref_img_index` where reference-frame attention is masked to reduce repeated motion. It defaults to 3; larger values may reduce repeated actions but can introduce artifacts. For Avatar 1.6, upstream changed its own default from 3 to 0 and its continuation examples use 0, so use 0 with Avatar 1.6; the Avatar 1.6 example workflow sets 0. This node's default stays 3 so that saved Avatar 1.5 workflows keep their values. `LongCat Avatar Audio Window` has the same control with the same default.
 - `p_box`: optional person boxes for `LongCat Avatar Audio Encode`; see [Audio Conditioning And Dual-Person Mode](#audio-conditioning-and-dual-person-mode) for left/right audio mapping and coordinate order.
-- `block_num`: integer memory-streaming control. `0` uses eager full DiT loading on CUDA and offloads the DiT back to CPU after generation. Values from `1` to `64` enable streaming prefetch mode with that block count.
+- `block_num`: `0` loads the full DiT on CUDA and offloads it after generation. Values from `1` to `64` prefetch that many blocks ahead of the current block, up to 47 on the 48-block models. Higher values use more VRAM and may improve throughput. Streaming uses pinned CPU memory when available, with a plugin pin budget of 40% of physical RAM. Set `LONGCAT_STREAMING_ASYNC=0` to use synchronous transfers.
 - `offload_device`: VAE offload target used during denoising. `cpu` is the default and preserves the lower-VRAM behavior. `cuda` keeps the VAE resident on the active CUDA device to avoid VAE CPU/GPU transfers, but requires more VRAM.
 - `inference_weight_mode`: choose `single_file_safetensors`, `official_sharded`, `official_int8_sharded`, `official_v16_sharded`, or `official_v16_int8_sharded`; the node auto-selects the corresponding default DiT source and the Avatar version.
 - `auto_download_missing_weights`: on/off toggle for bounded official sharded checkpoint download (Avatar 1.5 and Avatar 1.6) when required files are missing.

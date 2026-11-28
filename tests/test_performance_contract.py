@@ -131,17 +131,8 @@ class PerformanceContractTests(unittest.TestCase):
         self.assertNotIn("if self.streaming_prefetch_count is not None else self.dit", source)
         self.assertNotIn("model_context = self.dit", source)
         self.assertEqual(source.count("model_context = self._model_ctx(self.streaming_prefetch_count)"), 4)
-
-    def test_streaming_model_teardown_removes_forward_hooks(self):
-        source = Path("LongCat_Video/layer_streaming.py").read_text(encoding="utf-8")
-
-        self.assertIn("self._hook_handles", source)
-        self.assertIn("self._hook_handles.extend((pre_hook, post_hook))", source)
-        self.assertIn("handle.remove()", source)
-        self.assertIn("self._hook_handles.clear()", source)
-        self.assertIn("every segment stacks hooks and slows denoising", source)
-        self.assertEqual(source.count("wrapped.teardown()"), 2)
-        self.assertNotIn('wrapped.to("cpu")', source)
+        self.assertEqual(source.count("with model_context as dit:"), 4)
+        self.assertNotIn("with model_context as self.dit:", source)
 
     def test_sampler_logs_effective_runtime_plan(self):
         source = Path("LongCat_Video_node.py").read_text(encoding="utf-8")
