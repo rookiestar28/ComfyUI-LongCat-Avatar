@@ -320,7 +320,7 @@ Automatic download coverage:
 
 ### Comfy-Org companion assets for Avatar 1.6
 
-Set the model node's `companion_asset_source` to `comfyorg` with `official_v16_sharded` or `official_v16_int8_sharded`. Keep the corresponding official DiT, index, and configuration under `ComfyUI/models/longcat/`. This option uses manually installed files from [Comfy-Org/LongCat-Video-Avatar](https://huggingface.co/Comfy-Org/LongCat-Video-Avatar) and takes no automatic download path.
+Set the model node's `companion_asset_source` to `comfyorg` with `official_v16_sharded` or `official_v16_int8_sharded`. Keep the corresponding official DiT, index, and configuration under `ComfyUI/models/longcat/`. Install the companion files from [Comfy-Org/LongCat-Video-Avatar](https://huggingface.co/Comfy-Org/LongCat-Video-Avatar) manually. The model node does not automatically download the companion files it resolves.
 
 | File | Folder under `ComfyUI/models/` | Use |
 | --- | --- | --- |
@@ -330,7 +330,10 @@ Set the model node's `companion_asset_source` to `comfyorg` with `official_v16_s
 | `umt5_xxl_fp16.safetensors` | `text_encoders` | Optional Core **Load CLIP** with the Wan type, connected to **LongCat Avatar Text Encode** |
 | `whisper_large_v3_encoder_fp16.safetensors` | `audio_encoders` | Optional Core **Load Audio Encoder**, connected to **LongCat Avatar Audio Encode** |
 
-The LoRA widget can stay at `none`. The two encoder connections are independent of the model source choice. Leave them disconnected to use the official encoders. Core CLIP conditioning must fit the 512-token limit.
+The LoRA widget can stay at `none`. Choose each encoder independently of the model source.
+
+- For text, connect Core **Load CLIP** with the Wan type to the `clip` input for Comfy-Org UMT5. Core CLIP conditioning must fit the 512-token limit. Leave `clip` disconnected to use official UMT5, which follows the Text Encode node’s `auto_download_missing_text_encoder` setting.
+- For audio, connect Core **Load Audio Encoder** to the required `audio_encoder` input for Comfy-Org Whisper. To use official Whisper, connect **LongCat Avatar Whisper** to the same input.
 
 ## Inference Weight Modes
 
