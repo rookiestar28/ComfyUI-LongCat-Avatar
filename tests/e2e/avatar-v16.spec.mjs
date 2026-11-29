@@ -136,7 +136,7 @@ test.describe("Avatar 1.6 browser contract", () => {
     expect(presentTypes).toEqual(expect.arrayContaining(longCatTypes(workflow16)));
     expect(presentTypes).toHaveLength(workflow16.nodes.length);
     // Every saved value of the three nodes the 1.6 example changes is read back unchanged.
-    expect(state.model.saved).toEqual(savedValues(workflow16, MODEL));
+    expect(state.model.saved).toEqual([...savedValues(workflow16, MODEL), "official"]);
     expect(state.audio.saved).toEqual(savedValues(workflow16, AUDIO));
     expect(state.sampler.saved).toEqual(savedValues(workflow16, SAMPLER));
     expect(state.model.live).toMatchObject({
@@ -178,7 +178,7 @@ test.describe("Avatar 1.6 browser contract", () => {
     const display = selector.locator(".longcat-model-selector__display");
     const label = selector.locator(".longcat-model-selector__label");
     const listbox = selector.getByRole("listbox");
-    const original = savedValues(workflow16, MODEL);
+    const original = [...savedValues(workflow16, MODEL), "official"];
     await expect(label).toHaveText("Official 1.6 INT8");
 
     await display.click();
@@ -314,7 +314,7 @@ test.describe("Avatar 1.6 browser contract", () => {
     expect(state.audio.live.model_version).toBe("avatar-v1.5");
     expect(state.audio.prompt.model_version).toBe("avatar-v1.5");
     // The Model node keeps its five saved values, including the community LoRA the 1.5 example selects.
-    expect(state.model.saved).toEqual(savedValues(workflow15, MODEL));
+    expect(state.model.saved).toEqual([...savedValues(workflow15, MODEL), "official"]);
     expect(state.model.live.inference_weight_mode).toBe("official_sharded");
     await capture(page, testInfo, "v15-on-new-schema");
   });
@@ -323,7 +323,7 @@ test.describe("Avatar 1.6 browser contract", () => {
     for (const workflow of [workflow15, workflow16]) {
       await loadWorkflowPage(page, workflow);
       const saved = await readState(page);
-      expect(saved.model.saved).toEqual(savedValues(workflow, MODEL));
+      expect(saved.model.saved).toEqual([...savedValues(workflow, MODEL), "official"]);
       expect(saved.model.prompt.attention_mode).toBe("sageattn");
     }
 
@@ -350,7 +350,7 @@ test.describe("Avatar 1.6 browser contract", () => {
     await page.mouse.click(point[0], point[1]);
     await page.getByText(ck, { exact: true }).click();
     const modified = await readState(page);
-    const expected = [...savedValues(workflow16, MODEL)];
+    const expected = [...savedValues(workflow16, MODEL), "official"];
     expected[1] = ck;
     expect(modified.model.live.attention_mode).toBe(ck);
     expect(modified.model.saved).toEqual(expected);
@@ -373,6 +373,61 @@ test.describe("Avatar 1.6 browser contract", () => {
     });
     expect((await readState(page)).model).toEqual(modified.model);
     await capture(page, testInfo, "comfy-kitchen-int8-round-trip");
+  });
+
+  test("selects and round-trips the Avatar 1.6 companion asset source", async ({ page }, testInfo) => {
+    await loadWorkflowPage(page, workflow16);
+    const initial = await readState(page);
+    expect(initial.model.saved).toEqual([...savedValues(workflow16, MODEL), "official"]);
+    expect(initial.model.prompt.companion_asset_source).toBe("official");
+    const options = await page.evaluate((type) => {
+      const model = window.app.graph._nodes.find((node) => node.comfyClass === type);
+      const widget = model.widgets.find(({ name }) => name === "companion_asset_source");
+      return typeof widget.options.values === "function" ? widget.options.values.call(widget) : widget.options.values;
+    }, MODEL);
+    expect(options).toEqual(["official", "comfyorg"]);
+    const source = "comfyorg";
+    const pickSource = async (value) => {
+      await focusModelNode(page);
+      await page.waitForFunction((type) => {
+        const model = window.app.graph._nodes.find((node) => node.comfyClass === type);
+        return Number.isFinite(model?.widgets.find(({ name }) => name === "companion_asset_source")?.last_y);
+      }, MODEL);
+      const point = await page.evaluate((type) => {
+        const model = window.app.graph._nodes.find((node) => node.comfyClass === type);
+        const widget = model.widgets.find(({ name }) => name === "companion_asset_source");
+        return window.app.canvasPosToClientPos([model.pos[0] + model.size[0] / 2, model.pos[1] + widget.last_y + 10]);
+      }, MODEL);
+      await page.mouse.click(point[0], point[1]);
+      await page.getByText(value, { exact: true }).click();
+    };
+    await pickSource(source);
+    const modified = await readState(page);
+    const expected = [...savedValues(workflow16, MODEL), "official"];
+    expected[5] = source;
+    expect(modified.model.live.companion_asset_source).toBe(source);
+    expect(modified.model.saved).toEqual(expected);
+
+    let submitted;
+    await page.route("**/prompt", async (route) => {
+      submitted = route.request().postDataJSON();
+      await route.fulfill({ json: { node_errors: {}, number: 1, prompt_id: "e2e-companion-source" } });
+    });
+    await page.evaluate(() => window.app.queuePrompt(0));
+    await expect.poll(() => submitted?.prompt[modified.model.id]?.inputs.companion_asset_source).toBe(source);
+
+    await page.evaluate(async () => {
+      const serialized = JSON.parse(JSON.stringify(window.app.graph.serialize()));
+      await window.app.loadGraphData(serialized, true, true, null, {
+        deferWarnings: true,
+        silentAssetErrors: true,
+        skipAssetScans: true,
+      });
+    });
+    expect((await readState(page)).model).toEqual(modified.model);
+    await capture(page, testInfo, "companion-asset-source-round-trip");
+    await pickSource("official");
+    expect((await readState(page)).model).toEqual(initial.model);
   });
 
   test("Crop Preview on the 1.6 workflow submits only its Core preview sink", async ({ page }) => {

@@ -56,6 +56,17 @@ class TextConditioningTests(unittest.TestCase):
 
         self.assertIs(extracted, embedding)
 
+    def test_core_clip_length_limits_for_both_roles(self):
+        for role in ("prompt_embeds", "negative_prompt_embeds"):
+            for length in (511, 512):
+                with self.subTest(role=role, length=length):
+                    embedding = FakeTensor((1, length, EXPECTED_TEXT_HIDDEN_SIZE))
+                    self.assertIs(extract_scheduled_text_embedding([[embedding]], role), embedding)
+            with self.subTest(role=role, length=513), self.assertRaisesRegex(
+                ValueError, rf"{role} sequence length must be between 1 and 512.*disconnect the CLIP input"
+            ):
+                extract_scheduled_text_embedding([[FakeTensor((1, 513, EXPECTED_TEXT_HIDDEN_SIZE))]], role)
+
     def test_rejects_malformed_scheduled_output(self):
         with self.assertRaisesRegex(ValueError, "malformed"):
             extract_scheduled_text_embedding([[]], "prompt_embeds")

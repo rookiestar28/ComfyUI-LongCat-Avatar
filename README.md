@@ -1,6 +1,6 @@
 # ComfyUI LongCat Avatar
 
-This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to ComfyUI. It focuses on CUDA inference, Whisper-large-v3 audio conditioning, distill LoRA inference (the selected distill LoRA for Avatar 1.5, the official DMD and OPSD LoRA pair inside the checkpoint for Avatar 1.6), single-audio avatar generation for both versions, multi-audio generation for Avatar 1.5, single-file `.safetensors` DiT loading for Avatar 1.5, official sharded and official sharded INT8 DiT loading for both versions, and bounded automatic download of known official checkpoint assets.
+This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to ComfyUI. It focuses on CUDA inference, Whisper-large-v3 audio conditioning, distill LoRA inference (the selected distill LoRA for Avatar 1.5, the DMD and OPSD LoRA pair for Avatar 1.6), single-audio avatar generation for both versions, multi-audio generation for Avatar 1.5, single-file `.safetensors` DiT loading for Avatar 1.5, official sharded and official sharded INT8 DiT loading for both versions, and bounded automatic download of known official checkpoint assets.
 
 <p align="center">
   <a href="https://github.com/meituan-longcat/LongCat-Video">Official LongCat-Video Repo</a> |
@@ -150,7 +150,7 @@ Both `comfy_kitchen_int8` runs used the prebuilt kernel for self and audio atten
 | Avatar 1.6 single audio `ai2v` with BF16 weights (`official_v16_sharded`) | Implemented; generation was not run here |
 | Avatar 1.6 `at2v`, two-speaker, 720p, and macOS or MLX | Not claimed; not run |
 | 480p and 720p generation | Supported for Avatar 1.5; Avatar 1.6 was run at the example workflow's `480p` setting only |
-| Distill inference | Required for both versions: Avatar 1.5 uses the selected distill LoRA, Avatar 1.6 uses the DMD and OPSD LoRA pair inside its checkpoint; sampler defaults are 8 steps, text CFG 1.0, audio CFG 1.0 |
+| Distill inference | Required for both versions: Avatar 1.5 uses the selected distill LoRA, Avatar 1.6 uses the DMD and OPSD LoRA pair from its checkpoint by default; sampler defaults are 8 steps, text CFG 1.0, audio CFG 1.0 |
 | Single-file DiT `.safetensors` | Supported for Avatar 1.5 from `ComfyUI/models/diffusion_models/` |
 | Official sharded DiT | Supported for Avatar 1.5 and Avatar 1.6 `base_model/` checkpoints |
 | Official sharded INT8 DiT | Supported for Avatar 1.5 and Avatar 1.6 `base_model_int8/` checkpoints |
@@ -236,7 +236,7 @@ Required for Avatar 1.6 generation:
 - ComfyUI/models/audio_encoders/
   whisper-large-v3.safetensors
 
-Avatar 1.6 needs no file in `ComfyUI/models/loras/`. Its DMD LoRA (`loraA/lora.safetensors`) and OPSD LoRA (`loraB/lora.safetensors`) are part of the official checkpoint and are loaded from the checkpoint folder. Leave the node's `lora` selector at `none`; a LoRA selected there is ignored, and the console says so. The observed Avatar 1.6 runs used the same VAE and Whisper file names as Avatar 1.5.
+With `companion_asset_source=official` (the default), Avatar 1.6 needs no file in `ComfyUI/models/loras/`. Its DMD LoRA (`loraA/lora.safetensors`) and OPSD LoRA (`loraB/lora.safetensors`) are part of the official checkpoint and are loaded from the checkpoint folder. Leave the node's `lora` selector at `none`; a LoRA selected there is ignored, and the console says so. The observed Avatar 1.6 runs used the same VAE and Whisper file names as Avatar 1.5.
 
 Choose one DiT source:
 
@@ -309,6 +309,20 @@ Automatic download coverage:
 - The official manifest includes the upstream `lora/dmd_lora.safetensors` asset for checkpoint completeness, but the ComfyUI node still loads the selected distill LoRA from `ComfyUI/models/loras/`. Keep `longcat-avatar-dmd_lora.safetensors` in `ComfyUI/models/loras/` so the LoRA dropdown can find it.
 - The Avatar 1.6 manifest includes `loraA/lora.safetensors`, `loraB/lora.safetensors`, and `scheduler/`. The node loads the two LoRAs from the checkpoint folder, so nothing is copied into `ComfyUI/models/loras/` for Avatar 1.6.
 - The official UMT5 text encoder is shared with the base `LongCat-Video` model. `LongCat Avatar Text Encode` can auto-download the bounded `tokenizer/*` and `text_encoder/*` assets from `meituan-longcat/LongCat-Video` into `ComfyUI/models/longcat/LongCat-Video/`. Existing workflows with `Load CLIP` connected to `LongCat Avatar Text Encode` use the single-file UMT5 fallback path.
+
+### Comfy-Org companion assets for Avatar 1.6
+
+Set the model node's `companion_asset_source` to `comfyorg` with `official_v16_sharded` or `official_v16_int8_sharded`. Keep the corresponding official DiT, index, and configuration under `ComfyUI/models/longcat/`. This option uses manually installed files from [Comfy-Org/LongCat-Video-Avatar](https://huggingface.co/Comfy-Org/LongCat-Video-Avatar) and takes no automatic download path.
+
+| File | Folder under `ComfyUI/models/` | Use |
+| --- | --- | --- |
+| `longcat-avatar-1.6_dmd_lora_rank128_bf16.safetensors` | `loras` | DMD, resolved by filename |
+| `longcat-avatar-1.6_opsd_lora_rank128_bf16.safetensors` | `loras` | OPSD, resolved by filename |
+| `wan_2.1_vae.safetensors` | `vae` | Select in the model node's `vae` widget |
+| `umt5_xxl_fp16.safetensors` | `text_encoders` | Optional Core **Load CLIP** with the Wan type, connected to **LongCat Avatar Text Encode** |
+| `whisper_large_v3_encoder_fp16.safetensors` | `audio_encoders` | Optional Core **Load Audio Encoder**, connected to **LongCat Avatar Audio Encode** |
+
+The LoRA widget can stay at `none`. The two encoder connections are independent of the model source choice. Leave them disconnected to use the official encoders. Core CLIP conditioning must fit the 512-token limit.
 
 ## Inference Weight Modes
 

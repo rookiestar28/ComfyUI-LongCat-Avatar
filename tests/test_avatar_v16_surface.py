@@ -90,7 +90,7 @@ def _run_execute(node_module, mode, *, lora="longcat-avatar-dmd_lora.safetensors
 
     node_module.load_longcat_video_model = fake_loader
     node_module.attach_self_managed_lifecycle = lambda value: None
-    node_module._resolve_official_checkpoint_path = lambda selected, auto: f"<checkpoint:{selected}:{auto}>"
+    node_module._resolve_official_checkpoint_path = lambda selected, auto, companion_asset_source="official": f"<checkpoint:{selected}:{auto}>"
     node_module.LongCat_Video_SM_Model.execute(mode, "sageattn", True, "LongCat-Video-Avatar-vae.safetensors", lora)
     return calls
 
@@ -115,7 +115,7 @@ class Avatar15SurfaceCharacterizationTests(unittest.TestCase):
         with loaded_longcat_node_module() as node_module:
             schema = node_module.LongCat_Video_SM_Model.define_schema()
 
-            self.assertEqual([port.name for port in schema.inputs], V15_INPUTS)
+            self.assertEqual([port.name for port in schema.inputs], [*V15_INPUTS, "companion_asset_source"])
             self.assertEqual(list(_port(schema, "inference_weight_mode").options)[:3], V15_MODES)
             self.assertEqual(node_module.INFERENCE_WEIGHT_MODES[:3], V15_MODES)
 
@@ -206,7 +206,7 @@ class Avatar16SurfaceTests(unittest.TestCase):
 
             self.assertEqual(list(_port(schema, "inference_weight_mode").options), V15_MODES + V16_MODES)
             self.assertEqual(node_module.INFERENCE_WEIGHT_MODES, V15_MODES + V16_MODES)
-            self.assertEqual([port.name for port in schema.inputs], V15_INPUTS)
+            self.assertEqual([port.name for port in schema.inputs], [*V15_INPUTS, "companion_asset_source"])
 
     def test_default_checkpoint_names_follow_the_avatar_v16_layout(self):
         with loaded_longcat_node_module() as node_module:

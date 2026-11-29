@@ -230,7 +230,12 @@ class _FakeDit:
 
 def _run_distill_block(contract, *, use_distill=True):
     dit = _FakeDit()
-    exec(_distill_block(), {"use_distill": use_distill, "contract": contract, "dit": dit})
+    exec(_distill_block(), {
+        "use_distill": use_distill,
+        "use_comfyorg_companions": contract.companion_asset_source == "comfyorg",
+        "contract": contract,
+        "dit": dit,
+    })
     return dit.calls
 
 

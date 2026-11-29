@@ -13,6 +13,7 @@ from diffusers.models.modeling_utils import ModelMixin
 from safetensors.torch import load_file
 
 from ..lora_utils import create_lora_network
+from ....companion_lora import COMFYORG_LORA_ALPHA, COMFYORG_LORA_RANK, convert_comfyorg_lora
 from ...context_parallel import context_parallel_util
 from ..attention import MultiHeadCrossAttention
 from ..blocks import TimestepEmbedder, CaptionEmbedder, PatchEmbed3D, FeedForwardSwiGLU, FinalLayer_FP32, LayerNorm_FP32, modulate_fp32
@@ -320,18 +321,31 @@ class LongCatVideoAvatarTransformer3DModel(
         return False
 
     def load_lora(self, lora_path, lora_key, multiplier=1.0, lora_network_dim=128, lora_network_alpha=64):
-        lora_network_state_dict_loaded = load_file(lora_path, device="cpu")
+        state = load_file(lora_path, device="cpu")
+        self.lora_dict[lora_key] = self._build_lora_network(state, multiplier, lora_network_dim, lora_network_alpha)
+
+    def _build_lora_network(self, state, multiplier, rank, alpha, *, preserve_dtype=False):
         lora_network = create_lora_network(
             transformer=self,
-            lora_network_state_dict_loaded=lora_network_state_dict_loaded,
+            lora_network_state_dict_loaded=state,
             multiplier=multiplier,
-            network_dim=lora_network_dim,
-            network_alpha=lora_network_alpha,
+            network_dim=rank,
+            network_alpha=alpha,
         )
+        lora_network.load_state_dict(state, strict=True, assign=preserve_dtype)
+        return lora_network
 
-        lora_network.load_state_dict(lora_network_state_dict_loaded, strict=True)
-
-        self.lora_dict[lora_key] = lora_network
+    def load_comfyorg_lora_pair(self, dmd_path: str, opsd_path: str) -> None:
+        networks = {}
+        for key, path in (("dmd", dmd_path), ("opsd", opsd_path)):
+            state = convert_comfyorg_lora(load_file(path, device="cpu"))
+            with torch.device("meta"):
+                networks[key] = self._build_lora_network(
+                    state, 1.0, COMFYORG_LORA_RANK, COMFYORG_LORA_ALPHA, preserve_dtype=True
+                )
+            del state
+        # Publish only after both CPU networks pass conversion and strict module loading.
+        self.lora_dict.update(networks)
 
     def enable_lora_mix(self, dmd_key, opsd_key, mix_alpha, mix_steps):
         if not 0.0 <= mix_alpha <= 1.0:

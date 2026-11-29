@@ -6,6 +6,8 @@ import unittest
 from LongCat_Video.checkpoint_contract import (
     OFFICIAL_INT8_SHARDED,
     OFFICIAL_SHARDED,
+    OFFICIAL_V16_INT8_SHARDED,
+    OFFICIAL_V16_SHARDED,
     SINGLE_FILE_SAFETENSORS,
     describe_checkpoint_source_role,
     inspect_checkpoint_source,
@@ -109,6 +111,25 @@ class ShardedCheckpointContractTests(unittest.TestCase):
             self.assertEqual(spec.subfolder, "base_model_int8")
             self.assertTrue(spec.use_int8)
             self.assertIn("base_model_int8/quantization_config.json", spec.required_files)
+
+    def test_companion_checkpoint_keeps_dit_metadata_but_does_not_require_bundled_loras(self):
+        for source, int8 in ((OFFICIAL_V16_SHARDED, False), (OFFICIAL_V16_INT8_SHARDED, True)):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as root:
+                _make_official_checkpoint(root, int8=int8)
+                default = inspect_checkpoint_source(source, root)
+                self.assertFalse(default.is_complete)
+                self.assertEqual(default.missing_files, ("loraA/lora.safetensors", "loraB/lora.safetensors"))
+
+                result = inspect_checkpoint_source(source, root, companion_asset_source="comfyorg")
+                self.assertTrue(result.is_complete)
+                self.assertIsNone(result.spec.dmd_lora_path)
+                self.assertIsNone(result.spec.opsd_lora_path)
+                self.assertEqual(len(result.spec.shard_paths), 1)
+
+                os.unlink(result.spec.config_path)
+                incomplete = inspect_checkpoint_source(source, root, companion_asset_source="comfyorg")
+                self.assertFalse(incomplete.is_complete)
+                self.assertEqual(incomplete.missing_files, (f"{result.spec.subfolder}/config.json",))
 
     def test_missing_assets_are_reported_without_loading(self):
         with tempfile.TemporaryDirectory() as root:

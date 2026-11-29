@@ -106,8 +106,13 @@ class NodeSchemaContractTests(unittest.TestCase):
                 "auto_download_missing_weights",
                 "vae",
                 "lora",
+                "companion_asset_source",
             ],
         )
+        companion = port_by_name(schema, "companion_asset_source")
+        self.assertTrue(companion.optional)
+        self.assertEqual(companion.options, ["official", "comfyorg"])
+        self.assertEqual(companion.default, "official")
         self.assertEqual(
             port_by_name(schema, "inference_weight_mode").options,
             [

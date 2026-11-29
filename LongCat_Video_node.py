@@ -56,7 +56,12 @@ from .LongCat_Video.text_conditioning import (
 )
 from .LongCat_Video.video_output import normalize_mux_audio_path, save_muxed_video
 from .LongCat_Video.attention_contract import ATTENTION_MODES
+from .LongCat_Video.companion_assets import resolve_comfyorg_companions
 from .LongCat_Video.checkpoint_contract import (
+    COMFYORG_COMPANION_ASSETS,
+    COMPANION_ASSET_SOURCES,
+    OFFICIAL_COMPANION_ASSETS,
+    validate_companion_asset_source,
     OFFICIAL_CHECKPOINT_SOURCES,
     OFFICIAL_INT8_SHARDED,
     OFFICIAL_SHARDED,
@@ -114,6 +119,7 @@ def _resolve_official_checkpoint_name(inference_weight_mode):
 def _resolve_official_checkpoint_path(
     inference_weight_mode,
     auto_download_missing_weights,
+    companion_asset_source=OFFICIAL_COMPANION_ASSETS,
 ):
     official_checkpoint = _resolve_official_checkpoint_name(inference_weight_mode)
     selected_path = (
@@ -122,15 +128,24 @@ def _resolve_official_checkpoint_path(
         else None
     )
     if selected_path is not None:
-        inspection = inspect_checkpoint_source(inference_weight_mode, selected_path)
+        inspection = inspect_checkpoint_source(
+            inference_weight_mode, selected_path, companion_asset_source=companion_asset_source
+        )
         if inspection.is_complete:
             return selected_path
+        if companion_asset_source == COMFYORG_COMPANION_ASSETS:
+            raise FileNotFoundError(
+                "Official checkpoint under models/longcat is incomplete; missing: "
+                + ", ".join(inspection.missing_files)
+            )
         if not auto_download_missing_weights:
             raise FileNotFoundError(
                 "Official checkpoint is incomplete; missing: "
                 + ", ".join(inspection.missing_files)
             )
 
+    if companion_asset_source == COMFYORG_COMPANION_ASSETS:
+        raise FileNotFoundError(f"Place the official DiT checkpoint index {official_checkpoint} under models/longcat.")
     if not auto_download_missing_weights:
         raise FileNotFoundError(
             "No complete official checkpoint was selected. Select an official "
@@ -168,21 +183,43 @@ class LongCat_Video_SM_Model(io.ComfyNode):
                 io.Boolean.Input("auto_download_missing_weights", default=True),
                 io.Combo.Input("vae",options= ["none"] + folder_paths.get_filename_list("vae")),
                 io.Combo.Input("lora",options= ["none"] + folder_paths.get_filename_list("loras")),
+                # Saved workflows restore widget values by position. Keep new widgets at the end.
+                io.Combo.Input(
+                    "companion_asset_source",
+                    options=list(COMPANION_ASSET_SOURCES),
+                    default=OFFICIAL_COMPANION_ASSETS,
+                    optional=True,
+                    tooltip="Comfy-Org LoRAs and Wan VAE require an official Avatar 1.6 sharded DiT.",
+                ),
             ],
             outputs=[
                 io.Model.Output(display_name="model"),
                 ],
             )
     @classmethod
-    def execute(cls, inference_weight_mode,attention_mode,auto_download_missing_weights,vae,lora) -> io.NodeOutput:
+    def execute(
+        cls, inference_weight_mode, attention_mode, auto_download_missing_weights, vae, lora,
+        companion_asset_source=OFFICIAL_COMPANION_ASSETS,
+    ) -> io.NodeOutput:
+        validate_companion_asset_source(inference_weight_mode, companion_asset_source)
+        companions = (
+            resolve_comfyorg_companions(folder_paths, vae)
+            if companion_asset_source == COMFYORG_COMPANION_ASSETS else None
+        )
         diffusion_models = _resolve_single_file_model_name(inference_weight_mode)
         dit_path=folder_paths.get_full_path("diffusion_models",diffusion_models) if diffusion_models is not None else None
-        vae_path=folder_paths.get_full_path("vae",vae) if vae != "none" else None
-        lora_path=folder_paths.get_full_path("loras",lora) if lora != "none" else None
+        vae_path = companions.vae if companions is not None else (
+            folder_paths.get_full_path("vae", vae) if vae != "none" else None
+        )
+        lora_path = (
+            folder_paths.get_full_path("loras", lora)
+            if companions is None and lora != "none" else None
+        )
         if inference_weight_mode in OFFICIAL_CHECKPOINT_SOURCES:
             official_checkpoint_path = _resolve_official_checkpoint_path(
                 inference_weight_mode,
                 bool(auto_download_missing_weights),
+                companion_asset_source,
             )
             model=load_longcat_video_model(
                 None,
@@ -194,6 +231,8 @@ class LongCat_Video_SM_Model(io.ComfyNode):
                 checkpoint_source=inference_weight_mode,
                 official_checkpoint_path=official_checkpoint_path,
                 attention_mode=attention_mode,
+                companion_asset_source=companion_asset_source,
+                companion_paths=companions,
             )
         else:
             model_path=dit_path

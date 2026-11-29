@@ -54,6 +54,9 @@ OFFICIAL_BASE_MODEL_DIR = "LongCat-Video"
 # Avatar 1.6 ships its two LoRAs inside the checkpoint root: loraA is the DMD LoRA, loraB is the OPSD LoRA.
 AVATAR_V16_DMD_LORA_RELATIVE = "loraA/lora.safetensors"
 AVATAR_V16_OPSD_LORA_RELATIVE = "loraB/lora.safetensors"
+OFFICIAL_COMPANION_ASSETS = "official"
+COMFYORG_COMPANION_ASSETS = "comfyorg"
+COMPANION_ASSET_SOURCES = (OFFICIAL_COMPANION_ASSETS, COMFYORG_COMPANION_ASSETS)
 _MAX_SAFETENSORS_HEADER_BYTES = 16 * 1024 * 1024
 _MAX_PAIR_MISMATCH_NAMES = 5
 
@@ -247,7 +250,16 @@ def _metadata_total_size(index_data: Mapping[str, object]) -> int | None:
     return None
 
 
-def _required_relative_files(source_kind: str) -> tuple[str, ...]:
+def validate_companion_asset_source(source_kind: str, companion_asset_source: str) -> None:
+    if companion_asset_source not in COMPANION_ASSET_SOURCES:
+        raise ValueError("Unsupported companion_asset_source. Select official or comfyorg.")
+    if companion_asset_source == COMFYORG_COMPANION_ASSETS and source_kind not in _V16_CHECKPOINT_SOURCES:
+        raise ValueError("Comfy-Org companion assets require an official Avatar 1.6 sharded DiT.")
+
+
+def _required_relative_files(
+    source_kind: str, companion_asset_source: str = OFFICIAL_COMPANION_ASSETS
+) -> tuple[str, ...]:
     subfolder, index_name, use_int8 = _layout_for_source(source_kind)
     required = [
         f"{subfolder}/config.json",
@@ -255,8 +267,8 @@ def _required_relative_files(source_kind: str) -> tuple[str, ...]:
     ]
     if use_int8:
         required.insert(1, f"{subfolder}/quantization_config.json")
-    if source_kind in _V16_CHECKPOINT_SOURCES:
-        # Both LoRAs are required: an incomplete checkpoint must never fall back to a LoRA from another source.
+    if source_kind in _V16_CHECKPOINT_SOURCES and companion_asset_source == OFFICIAL_COMPANION_ASSETS:
+        # The default route requires both bundled LoRAs without substituting a different source.
         required.extend((AVATAR_V16_DMD_LORA_RELATIVE, AVATAR_V16_OPSD_LORA_RELATIVE))
     return tuple(required)
 
@@ -280,7 +292,9 @@ def inspect_checkpoint_source(
     path: str,
     *,
     model_type: str | None = None,
+    companion_asset_source: str = OFFICIAL_COMPANION_ASSETS,
 ) -> CheckpointInspection:
+    validate_companion_asset_source(source_kind, companion_asset_source)
     if source_kind == SINGLE_FILE_SAFETENSORS:
         require_model_type_for_source(source_kind, model_type)
         missing = () if path and os.path.isfile(path) else (safe_display_path(path),)
@@ -299,14 +313,19 @@ def inspect_checkpoint_source(
     checkpoint_root = _coerce_checkpoint_root(source_kind, path)
     missing = tuple(
         relative
-        for relative in _required_relative_files(source_kind)
+        for relative in _required_relative_files(source_kind, companion_asset_source)
         if not os.path.isfile(os.path.join(checkpoint_root, relative))
     )
     if missing:
         return CheckpointInspection(source_kind, checkpoint_root, False, missing)
 
     try:
-        spec = validate_checkpoint_source(source_kind, checkpoint_root, model_type=model_type)
+        spec = validate_checkpoint_source(
+            source_kind,
+            checkpoint_root,
+            model_type=model_type,
+            companion_asset_source=companion_asset_source,
+        )
     except FileNotFoundError as exc:
         message = str(exc).split(":", 1)[-1].strip()
         return CheckpointInspection(source_kind, checkpoint_root, False, (message,))
@@ -318,7 +337,9 @@ def validate_checkpoint_source(
     path: str | None,
     *,
     model_type: str | None = None,
+    companion_asset_source: str = OFFICIAL_COMPANION_ASSETS,
 ) -> CheckpointSourceSpec:
+    validate_companion_asset_source(source_kind, companion_asset_source)
     if source_kind == SINGLE_FILE_SAFETENSORS:
         require_model_type_for_source(source_kind, model_type)
         if not path:
@@ -355,7 +376,7 @@ def validate_checkpoint_source(
     checkpoint_root = _coerce_checkpoint_root(source_kind, path)
     subfolder, index_name, use_int8 = _layout_for_source(source_kind)
     shard_dir = os.path.join(checkpoint_root, subfolder)
-    required_files = _required_relative_files(source_kind)
+    required_files = _required_relative_files(source_kind, companion_asset_source)
     for relative in required_files:
         full_path = os.path.join(checkpoint_root, relative)
         if not os.path.isfile(full_path):
@@ -363,7 +384,7 @@ def validate_checkpoint_source(
 
     dmd_lora_path: str | None = None
     opsd_lora_path: str | None = None
-    if source_kind in _V16_CHECKPOINT_SOURCES:
+    if source_kind in _V16_CHECKPOINT_SOURCES and companion_asset_source == OFFICIAL_COMPANION_ASSETS:
         dmd_lora_path = _safe_join(checkpoint_root, AVATAR_V16_DMD_LORA_RELATIVE, "checkpoint LoRA")
         opsd_lora_path = _safe_join(checkpoint_root, AVATAR_V16_OPSD_LORA_RELATIVE, "checkpoint LoRA")
 

@@ -5,7 +5,12 @@ import os
 from types import MappingProxyType
 from typing import Iterable, Mapping, Sequence
 
+from .companion_assets import CompanionPaths
+from .companion_lora import validate_comfyorg_lora_headers
 from .checkpoint_contract import (
+    COMFYORG_COMPANION_ASSETS,
+    OFFICIAL_COMPANION_ASSETS,
+    validate_companion_asset_source,
     AVATAR_V16,
     OFFICIAL_CHECKPOINT_SOURCES,
     OFFICIAL_SHARDED,
@@ -71,6 +76,7 @@ class AvatarModelContract:
     checkpoint_shard_paths: tuple[str, ...] = ()
     opsd_checkpoint_path: str | None = None
     ignored_lora_selection: str | None = None
+    companion_asset_source: str = OFFICIAL_COMPANION_ASSETS
 
 
 def safe_display_path(path: str | os.PathLike[str] | None) -> str:
@@ -211,7 +217,12 @@ def resolve_avatar_model_contract(
     model_type: str = AVATAR_V15,
     checkpoint_source: str = SINGLE_FILE_SAFETENSORS,
     official_checkpoint_path: str | None = None,
+    companion_asset_source: str = OFFICIAL_COMPANION_ASSETS,
+    companion_paths: CompanionPaths | None = None,
 ) -> AvatarModelContract:
+    validate_companion_asset_source(checkpoint_source, companion_asset_source)
+    if (companion_asset_source == COMFYORG_COMPANION_ASSETS) != (companion_paths is not None):
+        raise ValueError("Companion paths must be supplied exactly when Comfy-Org is selected.")
     if is_int8_checkpoint_source(checkpoint_source):
         use_int8 = True
     if checkpoint_source in (OFFICIAL_SHARDED, OFFICIAL_V16_SHARDED) and use_int8:
@@ -231,6 +242,7 @@ def resolve_avatar_model_contract(
             checkpoint_source,
             official_checkpoint_path,
             model_type=resolved_model_type,
+            companion_asset_source=companion_asset_source,
         )
         model_format = "sharded_safetensors"
     else:
@@ -255,14 +267,19 @@ def resolve_avatar_model_contract(
         if checkpoint_source == SINGLE_FILE_SAFETENSORS
         else None
     )
-    resolved_vae_path = _require_file(vae_path, "VAE model")
+    resolved_vae_path = _require_file(companion_paths.vae if companion_paths is not None else vae_path, "VAE model")
     resolved_opsd_path: str | None = None
     ignored_lora_selection: str | None = None
     if is_avatar_v16:
-        # Avatar 1.6 takes both LoRAs from the checkpoint root; a LoRA selected in the node is never loaded.
-        resolved_lora_path = _require_file(checkpoint_spec.dmd_lora_path, "Avatar v1.6 DMD LoRA")
-        resolved_opsd_path = _require_file(checkpoint_spec.opsd_lora_path, "Avatar v1.6 OPSD LoRA")
-        validate_lora_pair_compatibility(resolved_lora_path, resolved_opsd_path)
+        # Avatar 1.6 uses the pair from its selected source. The legacy LoRA widget is ignored.
+        if companion_paths is None:
+            resolved_lora_path = _require_file(checkpoint_spec.dmd_lora_path, "Avatar v1.6 DMD LoRA")
+            resolved_opsd_path = _require_file(checkpoint_spec.opsd_lora_path, "Avatar v1.6 OPSD LoRA")
+            validate_lora_pair_compatibility(resolved_lora_path, resolved_opsd_path)
+        else:
+            resolved_lora_path = _require_file(companion_paths.dmd, "Comfy-Org DMD LoRA under models/loras")
+            resolved_opsd_path = _require_file(companion_paths.opsd, "Comfy-Org OPSD LoRA under models/loras")
+            validate_comfyorg_lora_headers(resolved_lora_path, resolved_opsd_path)
         if distill_checkpoint_path and os.fspath(distill_checkpoint_path) != "none":
             ignored_lora_selection = safe_display_path(distill_checkpoint_path)
     else:
@@ -321,6 +338,7 @@ def resolve_avatar_model_contract(
         checkpoint_shard_paths=checkpoint_spec.shard_paths if checkpoint_spec is not None else (),
         opsd_checkpoint_path=resolved_opsd_path,
         ignored_lora_selection=ignored_lora_selection,
+        companion_asset_source=companion_asset_source,
     )
 
 
@@ -328,6 +346,8 @@ def describe_ignored_lora_selection(contract: AvatarModelContract) -> str | None
     """Return a one-line, public-safe note when a LoRA selected in the node is not used, else ``None``."""
     if contract.ignored_lora_selection is None:
         return None
+    if contract.companion_asset_source == COMFYORG_COMPANION_ASSETS:
+        return f"Avatar 1.6 uses the Comfy-Org DMD and OPSD LoRAs; the selected LoRA '{contract.ignored_lora_selection}' is ignored."
     return (
         f"Avatar 1.6 uses the DMD and OPSD LoRAs from the checkpoint (loraA, loraB); "
         f"the selected LoRA '{contract.ignored_lora_selection}' is ignored."

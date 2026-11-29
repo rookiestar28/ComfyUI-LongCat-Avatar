@@ -205,7 +205,7 @@ class NodeValueTests(unittest.TestCase):
     def test_the_saved_positions_come_from_the_schema_and_are_the_documented_ones(self):
         self.assertEqual(
             self.model_positions,
-            {"inference_weight_mode": 0, "attention_mode": 1, "auto_download_missing_weights": 2, "vae": 3, "lora": 4},
+            {"inference_weight_mode": 0, "attention_mode": 1, "auto_download_missing_weights": 2, "vae": 3, "lora": 4, "companion_asset_source": 5},
         )
         self.assertEqual(self.audio_positions, {"save_fps": 0, "audio_type": 1, "p_box": 2, "model_version": 3})
         self.assertEqual(self.sampler_positions["mask_frame_range"], 8)

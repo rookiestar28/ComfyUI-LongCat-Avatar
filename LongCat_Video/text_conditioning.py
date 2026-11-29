@@ -152,11 +152,11 @@ def _shape_tuple(value: Any, role: str) -> tuple[int, ...]:
         raise TypeError(f"{role} has an invalid tensor shape.") from exc
 
 
-def _validate_sequence(seq_len: int, role: str) -> None:
+def _validate_sequence(seq_len: int, role: str, *, guidance: str = "") -> None:
     if seq_len < 1 or seq_len > MAX_TEXT_SEQUENCE_LENGTH:
         raise ValueError(
             f"{role} sequence length must be between 1 and "
-            f"{MAX_TEXT_SEQUENCE_LENGTH}; got {seq_len}."
+            f"{MAX_TEXT_SEQUENCE_LENGTH}; got {seq_len}.{guidance}"
         )
 
 
@@ -190,7 +190,12 @@ def validate_scheduled_text_embedding(value: Any, role: str) -> tuple[int, int, 
     batch_size, seq_len, hidden_size = shape
     if batch_size != EXPECTED_TEXT_BATCH:
         raise ValueError(f"{role} batch size must be {EXPECTED_TEXT_BATCH}; got {batch_size}.")
-    _validate_sequence(seq_len, role)
+    _validate_sequence(
+        seq_len,
+        role,
+        guidance=" Shorten the prompt or disconnect the CLIP input to use the official encoder with truncation."
+        if seq_len > MAX_TEXT_SEQUENCE_LENGTH else "",
+    )
     _validate_hidden(hidden_size, role)
     _validate_finite(value, role)
     return shape

@@ -25,6 +25,9 @@ from .model_contract import (
     resolve_avatar_model_contract,
     validate_state_dict_result,
 )
+from .checkpoint_contract import COMFYORG_COMPANION_ASSETS, OFFICIAL_COMPANION_ASSETS
+from .companion_assets import CompanionPaths
+from .companion_vae import convert_wan21_vae
 from .model_loading_contract import load_indexed_safetensors_state_dict, resolve_dit_load_plan
 from .attention_contract import (
     apply_attention_mode_to_config,
@@ -108,7 +111,9 @@ def load_longcat_video_model(model_path,vae_path,distill_checkpoint_path="", nod
                              use_int8=False,model_type=AVATAR_V15,
                              checkpoint_source="single_file_safetensors",
                              official_checkpoint_path=None,
-                             attention_mode="auto",):
+                             attention_mode="auto",
+                             companion_asset_source=OFFICIAL_COMPANION_ASSETS,
+                             companion_paths: CompanionPaths | None = None,):
 
     contract = resolve_avatar_model_contract(
         model_path,
@@ -119,7 +124,10 @@ def load_longcat_video_model(model_path,vae_path,distill_checkpoint_path="", nod
         model_type=model_type,
         checkpoint_source=checkpoint_source,
         official_checkpoint_path=official_checkpoint_path,
+        companion_asset_source=companion_asset_source,
+        companion_paths=companion_paths,
     )
+    use_comfyorg_companions = contract.companion_asset_source == COMFYORG_COMPANION_ASSETS
     ignored_lora_note = describe_ignored_lora_selection(contract)
     if ignored_lora_note is not None:
         print(f"[INFO] {ignored_lora_note}")
@@ -134,8 +142,12 @@ def load_longcat_video_model(model_path,vae_path,distill_checkpoint_path="", nod
     vae_config=AutoencoderKLWan.load_config(contract.vae_config_path)
     vae=AutoencoderKLWan.from_config(vae_config, torch_dtype=torch.bfloat16)
     vae_sd=safe_load(contract.vae_path, device="cpu")
-    vae_result = vae.load_state_dict(vae_sd, strict=False)
-    validate_state_dict_result("VAE", vae_result)
+    if use_comfyorg_companions:
+        vae_sd = convert_wan21_vae(vae_sd, vae.state_dict())
+        vae.load_state_dict(vae_sd, strict=True)
+    else:
+        vae_result = vae.load_state_dict(vae_sd, strict=False)
+        validate_state_dict_result("VAE", vae_result)
     vae=vae.eval().to(torch.bfloat16)
     del vae_sd
     #vae = AutoencoderKLWan.from_single_file(vae_path,config=os.path.join(node_longcat_path, 'LongCat_Video/LongCat-Video/vae/config.json'), torch_dtype=torch.bfloat16)
@@ -198,11 +210,14 @@ def load_longcat_video_model(model_path,vae_path,distill_checkpoint_path="", nod
     else:
         raise ValueError(f"Unsupported model format: {contract.model_format}")
     if use_distill:
-        dit.load_lora(contract.distill_checkpoint_path, "dmd", multiplier=1.0, lora_network_dim=128, lora_network_alpha=64)
-        if contract.opsd_checkpoint_path is not None:
-            # Avatar 1.6 ships a second (OPSD) LoRA. It is only loaded here, never enabled: enable_loras(["dmd"]) wraps
-            # the DMD modules alone, so the OPSD weights stay idle on the CPU until the LoRA-mix step uses them.
-            dit.load_lora(contract.opsd_checkpoint_path, "opsd", multiplier=1.0, lora_network_dim=128, lora_network_alpha=64)
+        if use_comfyorg_companions:
+            dit.load_comfyorg_lora_pair(contract.distill_checkpoint_path, contract.opsd_checkpoint_path)
+        else:
+            dit.load_lora(contract.distill_checkpoint_path, "dmd", multiplier=1.0, lora_network_dim=128, lora_network_alpha=64)
+            if contract.opsd_checkpoint_path is not None:
+                # Avatar 1.6 ships a second (OPSD) LoRA. It is only loaded here, never enabled: enable_loras(["dmd"]) wraps
+                # the DMD modules alone, so the OPSD weights stay idle on the CPU until the LoRA-mix step uses them.
+                dit.load_lora(contract.opsd_checkpoint_path, "opsd", multiplier=1.0, lora_network_dim=128, lora_network_alpha=64)
         dit.enable_loras(["dmd"])
     # initialize pipeline
     pipe = LongCatVideoAvatarPipeline(
