@@ -23,10 +23,24 @@ from .streaming_host_pins import pin_span_endpoints
 
 logger = logging.getLogger(__name__)
 STREAMING_PINNED_RAM_FRACTION = 0.40
+_COPY_STREAM_LOCK = Lock()
+_COPY_STREAMS: dict[int, torch.cuda.Stream] = {}
 _PIN_LOCK = Lock()
 _REGISTRATIONS: dict[int, _Registration] = {}
 _CONVERSION_PRIVATE_ALLOWANCE = 64 * 1024 * 1024
 _CONVERSION_FREE_FLOOR = 32 * 1024**3
+
+
+def _copy_stream_for(device: torch.device) -> torch.cuda.Stream:
+    index = device.index if device.index is not None else torch.cuda.current_device()
+    with _COPY_STREAM_LOCK:
+        stream = _COPY_STREAMS.get(index)
+        if stream is None:
+            # Cached allocator blocks are stream-keyed. A new stream per streamer strands
+            # cached blocks and grows reserved VRAM across generations until allocator retries.
+            stream = torch.cuda.Stream(device=torch.device("cuda", index))
+            _COPY_STREAMS[index] = stream
+        return stream
 
 
 def _resolve_blocks(model: nn.Module, layers_attr: str | list[str]) -> list[nn.Module]:
@@ -260,7 +274,7 @@ class BlockStreamer:
                 self._warn_once("CUDA event unavailable")
             if self.events_supported and os.environ.get("LONGCAT_STREAMING_ASYNC") != "0":
                 try:
-                    self.copy_stream = torch.cuda.Stream(device=self.device)
+                    self.copy_stream = _copy_stream_for(self.device)
                     self.budget = _pin_budget()
                 except RuntimeError:
                     self._warn_once("CUDA copy stream unavailable")

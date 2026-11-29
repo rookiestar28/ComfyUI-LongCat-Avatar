@@ -99,6 +99,9 @@ class LayerStreamingCudaTests(unittest.TestCase):
             expected, eager_transient = self.eager_reference(dit, step, inputs)
             expected_checksums = tuple(map(checksum, expected))
             model = SimpleNamespace(dit=dit)
+            baseline_stats = torch.cuda.memory_stats(self.device)
+            copy_stream_ids = set()
+            reserved_after_close = []
             for group in range(200 // GROUP_SIZE):
                 depth = DEPTHS[group % len(DEPTHS)]
                 weight_bound = estimate_longcat_memory(model, depth).total_owned_bytes
@@ -107,6 +110,9 @@ class LayerStreamingCudaTests(unittest.TestCase):
                     torch.cuda.reset_peak_memory_stats(self.device)
                     with _streaming_model(dit, "blocks", self.device, depth):
                         streamer = dit._longcat_block_streamer
+                        if weight_format == "bf16":
+                            self.assertIsNotNone(streamer.copy_stream)
+                            copy_stream_id = streamer.copy_stream.cuda_stream
                         streamer.prepare_host_layout()
                         evidence = HostEvidence(torch, streamer_sources(streamer))
                         evidence.observe("before")
@@ -148,4 +154,21 @@ class LayerStreamingCudaTests(unittest.TestCase):
                     )
                     self.assertTrue(evidence.passes(streamer.budget), evidence.samples)
                     self.assertTrue(streamer.host_conversion.within_bound, conversion_readback(streamer))
+                    if weight_format == "bf16":
+                        stats = torch.cuda.memory_stats(self.device)
+                        reserved = stats["reserved_bytes.all.current"]
+                        copy_stream_ids.add(copy_stream_id)
+                        reserved_after_close.append(reserved)
+                        retries = stats["num_alloc_retries"] - baseline_stats["num_alloc_retries"]
+                        ooms = stats["num_ooms"] - baseline_stats["num_ooms"]
+                        print(
+                            f"bf16_copy_stream group={group} stream_id={copy_stream_id} "
+                            f"reserved_after_close={reserved} allocated_after_close={stats['allocated_bytes.all.current']} "
+                            f"alloc_retries={retries} ooms={ooms}",
+                            flush=True,
+                        )
+                        self.assertEqual(len(copy_stream_ids), 1)
+                        self.assertEqual((retries, ooms), (0, 0))
+                        if group >= len(DEPTHS):
+                            self.assertEqual(reserved, reserved_after_close[len(DEPTHS) - 1])
             del dit, step, inputs, model

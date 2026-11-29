@@ -137,9 +137,11 @@ class CpuTransfers:
         stack.enter_context(patch.object(torch.Tensor, "to", transfer))
         stack.enter_context(patch.object(torch.Tensor, "is_pinned", lambda tensor: self.is_pinned(tensor)))
         stack.enter_context(patch("LongCat_Video.layer_streaming.PAGESIZE", 1))
+        stack.enter_context(patch.dict("LongCat_Video.layer_streaming._COPY_STREAMS", clear=True))
         stack.enter_context(patch.object(torch.cuda, "cudart", return_value=self))
         stack.enter_context(patch.object(torch.Tensor, "record_stream", lambda tensor, active_stream: None))
         stack.enter_context(patch.object(torch.cuda, "current_stream", return_value=stream))
+        stack.enter_context(patch.object(torch.cuda, "current_device", return_value=0))
         stack.enter_context(patch.object(torch.cuda, "Stream", return_value=ImmediateStream()))
         stack.enter_context(patch.object(torch.cuda, "Event", side_effect=lambda *args, **kwargs: ImmediateEvent()))
         stack.enter_context(patch.object(torch.cuda, "stream", side_effect=lambda *args: ExitStack()))
@@ -349,6 +351,24 @@ class LayerStreamingReproductionTests(unittest.TestCase):
             1,
             "non-block weights should stay placed across contexts in the same runtime plan",
         )
+
+    def test_copy_stream_is_reused_across_generations_per_device(self):
+        streams = []
+        with (
+            patch.object(torch.cuda, "current_device", return_value=3),
+            patch.object(torch.cuda, "Stream", side_effect=lambda *, device: ImmediateStream()) as create_stream,
+        ):
+            for device in [torch.device("cuda"), torch.device("cuda:3")] * 5 + [torch.device("cuda:4")]:
+                with _streaming_model(self.dit, "blocks", device, 2) as streamed:
+                    streamer = self.dit._longcat_block_streamer
+                    streams.append(streamer.copy_stream)
+                    streamed(torch.ones(1, 2))
+                self.assertIsNone(streamer.copy_stream)
+                self.assertFalse(self.transfers.pinned_allocations)
+
+        self.assertEqual(create_stream.call_count, 2, "only one copy stream may be created per CUDA device")
+        self.assertTrue(all(stream is streams[0] for stream in streams[:10]))
+        self.assertIsNot(streams[-1], streams[0])
 
     def test_delayed_compute_holds_slots_and_copy_is_waited_before_use(self):
         calls = []
