@@ -22,6 +22,7 @@ REQUIRED_TITLES = (
     "round-trips the 1.6 workflow through serialize and load",
     "reads the saved 1.5 workflow on the new schema without shifting any value",
     "selects and round-trips comfy-kitchen INT8 attention",
+    "selects and round-trips the Avatar 1.6 companion asset source",
     "Crop Preview on the 1.6 workflow submits only its Core preview sink",
 )
 REQUIRED_SPEC_STRINGS = (
@@ -37,6 +38,7 @@ REQUIRED_SPEC_STRINGS = (
     "lora_mix_alpha",
     "mask_frame_range",
     "comfy_kitchen_int8",
+    "companion_asset_source",
     "graphToPrompt",
     "loadGraphData",
     "partial_execution_targets",

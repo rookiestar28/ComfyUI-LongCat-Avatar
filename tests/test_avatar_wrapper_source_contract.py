@@ -27,6 +27,7 @@ class AvatarWrapperSourceContractTests(unittest.TestCase):
             "load_longcat_video_model": [
                 "model_path", "vae_path", "distill_checkpoint_path", "node_longcat_path", "use_int8",
                 "model_type", "checkpoint_source", "official_checkpoint_path", "attention_mode",
+                "companion_asset_source", "companion_paths",
             ],
             "get_audio_emb": [
                 "audio_encoder", "audio", "left_audio", "audio_type", "save_fps", "device", "p_box", "model_type",
@@ -41,6 +42,11 @@ class AvatarWrapperSourceContractTests(unittest.TestCase):
         }
         for name, arguments in expected.items():
             self.assertEqual([arg.arg for arg in function_by_name(single_tree, name).args.args], arguments)
+        loader = function_by_name(single_tree, "load_longcat_video_model")
+        source_default, paths_default = loader.args.defaults[-2:]
+        self.assertIsInstance(source_default, ast.Name)
+        self.assertEqual(source_default.id, "OFFICIAL_COMPANION_ASSETS")
+        self.assertIsNone(ast.literal_eval(paths_default))
         self.assertEqual(
             [arg.arg for arg in function_by_name(multi_tree, "generate_multi").args.args],
             [

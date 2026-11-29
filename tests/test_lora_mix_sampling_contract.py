@@ -296,7 +296,7 @@ def _loaded_host():
     """Run the real wrapper distill block for an Avatar 1.6 contract and bind the real DiT mix methods."""
     host = _LoaderHost()
     contract = types.SimpleNamespace(distill_checkpoint_path="dmd.safetensors", opsd_checkpoint_path="opsd.safetensors")
-    exec(_distill_block(), {"use_distill": True, "contract": contract, "dit": host})
+    exec(_distill_block(), {"use_distill": True, "use_comfyorg_companions": False, "contract": contract, "dit": host})
     for name in ("enable_lora_mix", "set_lora_mix_step"):
         function = _compile(_require(_find_method(DIT_PATH, DIT_CLASS, name), f"{DIT_CLASS}.{name}"), {}, DIT_PATH)
         setattr(host, name, types.MethodType(function, host))
@@ -345,7 +345,11 @@ def _spy_dit(events, *, without=()):
 def _model(model_type, dit, *, ignored_lora_selection=None):
     return types.SimpleNamespace(
         use_distill=True,
-        model_contract=types.SimpleNamespace(model_type=model_type, ignored_lora_selection=ignored_lora_selection),
+        model_contract=types.SimpleNamespace(
+            model_type=model_type,
+            ignored_lora_selection=ignored_lora_selection,
+            companion_asset_source=model_contract.OFFICIAL_COMPANION_ASSETS,
+        ),
         dit=dit,
     )
 
@@ -477,7 +481,7 @@ class BaseBehaviorCharacterizationTests(unittest.TestCase):
         host = _LoaderHost()
         contract = types.SimpleNamespace(distill_checkpoint_path="dmd.safetensors", opsd_checkpoint_path="opsd.safetensors")
 
-        exec(_distill_block(), {"use_distill": True, "contract": contract, "dit": host})
+        exec(_distill_block(), {"use_distill": True, "use_comfyorg_companions": False, "contract": contract, "dit": host})
 
         self.assertEqual(sorted(host.lora_dict), ["dmd", "opsd"])
         self.assertEqual(host.enabled_calls, [["dmd"]])
@@ -757,12 +761,11 @@ class SamplerFlowTests(unittest.TestCase):
     def test_ignored_lora_selection_is_shown_on_every_run(self):
         events = []
         host = _spy_dit(events)
-        note = model_contract.describe_ignored_lora_selection(
-            types.SimpleNamespace(ignored_lora_selection="community-lora.safetensors")
-        )
+        model = _model(V16, host, ignored_lora_selection="community-lora.safetensors")
+        note = model_contract.describe_ignored_lora_selection(model.model_contract)
         with loaded_longcat_node_module() as node_module:
-            _, first = _run_sampler(node_module, _model(V16, host, ignored_lora_selection="community-lora.safetensors"), events)
-            _, second = _run_sampler(node_module, _model(V16, host, ignored_lora_selection="community-lora.safetensors"), [])
+            _, first = _run_sampler(node_module, model, events)
+            _, second = _run_sampler(node_module, model, [])
             _, none = _run_sampler(node_module, _model(V16, host), [])
 
         self.assertIn(f"[INFO] {note}", _info_lines(first))
