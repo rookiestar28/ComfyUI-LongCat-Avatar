@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 import logging
 from mmap import PAGESIZE
 import os
-import sys
 from threading import Lock
 from time import perf_counter
 from typing import Any
@@ -18,13 +17,15 @@ import torch
 from torch import nn
 
 from .performance_contract import effective_prefetch_count, streamed_lora_modules
+from .streaming_host_mappings import ShardMapping, WindowsHostMemory, windows_host_memory
 
 
 logger = logging.getLogger(__name__)
 STREAMING_PINNED_RAM_FRACTION = 0.40
 _PIN_LOCK = Lock()
 _REGISTRATIONS: dict[int, _Registration] = {}
-_CONVERSION_RSS_ALLOWANCE = 64 * 1024 * 1024
+_CONVERSION_PRIVATE_ALLOWANCE = 64 * 1024 * 1024
+_CONVERSION_FREE_FLOOR = 32 * 1024**3
 
 
 def _resolve_blocks(model: nn.Module, layers_attr: str | list[str]) -> list[nn.Module]:
@@ -74,39 +75,17 @@ def _range_is_pinned(storage: torch.UntypedStorage, offset: int, size: int) -> b
     return _storage_bytes(storage, offset, 1).is_pinned() and _storage_bytes(storage, offset + size - 1, 1).is_pinned()
 
 
-def _mapped_allocation_query() -> Callable[[int], int | None]:
-    if sys.platform != "win32":
-        return lambda pointer: None
-
-    import ctypes
-    from ctypes import wintypes
-
-    class MemoryBasicInformation(ctypes.Structure):
-        _fields_ = [
-            ("base_address", ctypes.c_void_p),
-            ("allocation_base", ctypes.c_void_p),
-            ("allocation_protect", wintypes.DWORD),
-            ("partition_id", wintypes.WORD),
-            ("region_size", ctypes.c_size_t),
-            ("state", wintypes.DWORD),
-            ("protect", wintypes.DWORD),
-            ("type", wintypes.DWORD),
-        ]
-
-    if ctypes.sizeof(ctypes.c_void_p) != 8:
-        return lambda pointer: None
-    query = ctypes.WinDLL("kernel32", use_last_error=True).VirtualQuery
-    query.argtypes = (ctypes.c_void_p, ctypes.POINTER(MemoryBasicInformation), ctypes.c_size_t)
-    query.restype = ctypes.c_size_t
-    info = MemoryBasicInformation()
-    info_size = ctypes.sizeof(info)
-
-    def mapped_base(pointer: int) -> int | None:
-        if query(pointer, ctypes.byref(info), info_size) == info_size and info.type == 0x40000:  # MEM_MAPPED
-            return info.allocation_base
-        return None
-
-    return mapped_base
+def _retained_mappings(tensor: torch.Tensor, memory: WindowsHostMemory) -> set[int]:
+    mappings = set()
+    view: torch.Tensor | None = tensor
+    while view is not None:
+        if view.device.type == "cpu" and view.layout == torch.strided:
+            pointer = view.untyped_storage().data_ptr()
+            base = memory.mapped_base(pointer) if pointer else None
+            if base is not None:
+                mappings.add(base)
+        view = view._base
+    return mappings
 
 
 @dataclass(frozen=True)
@@ -120,21 +99,41 @@ class _Arena:
 class _HostConversion:
     rss_before_bytes: int | None = None
     rss_peak_bytes: int | None = None
+    private_before_bytes: int | None = None
+    private_peak_bytes: int | None = None
     largest_arena_bytes: int = 0
+    largest_shard_payload_bytes: int = 0
     arena_count: int = 0
     seconds: float = 0.0
-    file_backed_bytes: int = 0
-    shared_storage_bytes: int = 0
-    mapped_storage_bytes: int = 0
-    shared_mapping_bytes: int = 0
+    available_physical_bytes: int | None = None
+    available_commit_bytes: int | None = None
+    projected_extra_bytes: int = 0
+    skipped: str | None = None
+    shards: list[_ShardRelease] = field(default_factory=list)
+    straddling_blocks: dict[int, list[int]] = field(default_factory=dict)
 
     @property
     def within_bound(self) -> bool:
         return (
-            self.rss_before_bytes is not None
-            and self.rss_peak_bytes is not None
-            and self.rss_peak_bytes <= self.rss_before_bytes + self.largest_arena_bytes + _CONVERSION_RSS_ALLOWANCE
+            self.skipped is None
+            and self.private_before_bytes is not None
+            and self.private_peak_bytes is not None
+            and self.private_peak_bytes <= self.private_before_bytes
+            + self.largest_shard_payload_bytes + self.largest_arena_bytes + _CONVERSION_PRIVATE_ALLOWANCE
         )
+
+
+@dataclass
+class _ShardRelease:
+    ordinal: int
+    payload_bytes: int
+    private_before_bytes: int
+    rss_before_bytes: int
+    resident_before_bytes: int
+    private_after_bytes: int
+    rss_after_bytes: int
+    resident_after_bytes: int
+    released: bool
 
 
 class HostStorePreparationError(RuntimeError):
@@ -165,10 +164,32 @@ class _HostTensor:
     source: torch.Tensor
     pin_state: str = "unprepared"
     arena: _Arena | None = None
+    bindings: list[tuple[dict[str, torch.Tensor | None], str]] = field(default_factory=list)
+    mapping_bases: set[int] = field(default_factory=set)
 
     def rebind(self, source: torch.Tensor) -> None:
         self.tensor.data = source
         self.source = source
+
+    def replace(self, tensor: torch.Tensor, source: torch.Tensor) -> None:
+        for registry, name in self.bindings:
+            registry[name] = tensor
+        self.tensor, self.source = tensor, source
+
+
+@dataclass
+class _StorageWork:
+    entries: list[_HostTensor] = field(default_factory=list)
+    blocks: set[int] = field(default_factory=set)
+    size: int = 0
+    mapped: bool = False
+
+
+@dataclass
+class _ShardWork:
+    arenas: dict[int, list[_StorageWork]] = field(default_factory=dict)
+    private_copies: list[_StorageWork] = field(default_factory=list)
+    detach: list[_HostTensor] = field(default_factory=list)
 
 
 @dataclass
@@ -195,7 +216,10 @@ class BlockStreamer:
         self.started = False
         self.host_layout_prepared = False
         self.host_prepared = False
+        self.non_block_placed = False
         self.host_conversion = _HostConversion()
+        self.shard_mappings: tuple[ShardMapping, ...] = getattr(model, "_longcat_shard_mappings", ())
+        self.windows_memory: WindowsHostMemory | None = None
         self.executing: int | None = None
         self.hooks: list[Any] = []
         self.host: list[list[_HostTensor]] = []
@@ -243,11 +267,21 @@ class BlockStreamer:
             self._warn_once("async streaming is disabled or CUDA is unavailable")
 
         groups = [list(_tensors(block)) for block in self.blocks]
+        binding_roots = [self.model]
         for index, lora in streamed_lora_modules(self.model):
             if index is not None and index < len(groups):
                 self.lora_indices[id(lora)] = index
                 groups[index].extend(_tensors(lora.lora_down))
                 groups[index].extend(_tensors(lora.lora_up))
+                binding_roots.extend((lora.lora_down, lora.lora_up))
+
+        bindings: dict[int, list[tuple[dict[str, torch.Tensor | None], str]]] = defaultdict(list)
+        modules = {module for root in binding_roots for module in root.modules()}
+        for module in modules:
+            for registry in (module._parameters, module._buffers):
+                for name, tensor in registry.items():
+                    if tensor is not None:
+                        bindings[id(tensor)].append((registry, name))
 
         assigned: set[int] = set()
         for tensors in groups:
@@ -262,19 +296,25 @@ class BlockStreamer:
                 original = tensor.data
                 if original.device.type != "cpu":
                     raise ValueError("streaming requires CPU-backed block weights")
-                block_host.append(_HostTensor(tensor, original))
+                block_host.append(_HostTensor(tensor, original, bindings=bindings[id(tensor)]))
 
         for tensor in _tensors(self.model):
             if id(tensor) not in assigned:
                 original = tensor.data
-                self.non_block.append(_HostTensor(tensor, original))
-                tensor.data = original.to(self.device)
+                self.non_block.append(_HostTensor(tensor, original, bindings=bindings[id(tensor)]))
 
         for index, block in enumerate(self.blocks):
             self.hooks.append(block.register_forward_pre_hook(lambda module, args, i=index: self._before(i)))
             self.hooks.append(
                 block.register_forward_hook(lambda module, args, result, i=index: self._after(i, result), always_call=True)
             )
+
+    def place_non_block(self) -> None:
+        if not self.non_block_placed:
+            self.prepare_host_layout()
+            for entry in self.non_block:
+                entry.tensor.data = entry.source.to(self.device)
+            self.non_block_placed = True
 
     @property
     def pinned_bytes(self) -> int:
@@ -343,34 +383,51 @@ class BlockStreamer:
                 return "fallback_pin_verification"
             return "registered"
 
-    def _overlapping_sources(self, layout: dict[tuple[int, int], _Arena]) -> dict[int, list[list[_HostTensor]]]:
-        sources: dict[tuple[int, int], list[_HostTensor]] = {}
-        first_blocks: dict[tuple[int, int], int] = {}
-        for index, group in enumerate(self.host):
+    def _schedule_conversion(
+        self, memory: WindowsHostMemory, layout: dict[tuple[int, int], _Arena],
+    ) -> list[_ShardWork] | None:
+        ordinals = {shard.base: index for index, shard in enumerate(self.shard_mappings)}
+        private_phase = len(ordinals)
+        groups = [_ShardWork() for _ in range(private_phase + 1)]
+        first_phase = [private_phase] * len(self.blocks)
+        sources: dict[tuple[int, int], _StorageWork] = {}
+
+        for index, group in enumerate([*self.host, self.non_block]):
             for entry in group:
-                if entry.source.layout != torch.strided or not entry.source.numel():
+                source = entry.source
+                if source.device.type != "cpu" or source.layout != torch.strided:
                     continue
-                key = _storage_key(entry.source)
+                entry.mapping_bases = _retained_mappings(entry.tensor, memory)
+                if entry.mapping_bases - ordinals.keys():
+                    return None
+                key = _storage_key(source)
+                if not key[1]:
+                    if entry.mapping_bases:
+                        groups[min(ordinals[base] for base in entry.mapping_bases)].detach.append(entry)
+                    continue
                 entry.arena = layout.get(key)
-                if entry.arena is None:
-                    first_blocks.setdefault(key, index)
-                    sources.setdefault(key, []).append(entry)
+                if entry.arena is not None and not entry.mapping_bases:
+                    continue
+                work = sources.setdefault(key, _StorageWork(size=key[1]))
+                work.entries.append(entry)
+                work.mapped = memory.mapped_base(key[0]) is not None
+                if index < len(self.blocks):
+                    work.blocks.add(index)
+                    phases = {ordinals[base] for base in entry.mapping_bases}
+                    if phases:
+                        first_phase[index] = min(first_phase[index], min(phases))
+                        self.host_conversion.straddling_blocks.setdefault(index, []).extend(phases)
 
-        # Safetensors views can share a Windows mapping even when neither PyTorch storage flag identifies it.
-        mapped_base = _mapped_allocation_query()
-        mapped_ranges: dict[int, list[int]] = defaultdict(list)
-        for (pointer, size), entries in sources.items():
-            storage = entries[0].source.untyped_storage()
-            if storage.filename is not None:
-                self.host_conversion.file_backed_bytes += size
-            if storage.is_shared():
-                self.host_conversion.shared_storage_bytes += size
-            base = mapped_base(pointer)
-            if base is not None:
-                mapped_ranges[base].append(size)
-        self.host_conversion.mapped_storage_bytes = sum(sum(sizes) for sizes in mapped_ranges.values())
-        self.host_conversion.shared_mapping_bytes = sum(sum(sizes) for sizes in mapped_ranges.values() if len(sizes) > 1)
-
+        for work in sources.values():
+            for base in {base for entry in work.entries for base in entry.mapping_bases}:
+                phase = ordinals[base]
+                for index in work.blocks:
+                    first_phase[index] = min(first_phase[index], phase)
+        self.host_conversion.straddling_blocks = {
+            index: sorted({i + 1 for i in phases})
+            for index, phases in self.host_conversion.straddling_blocks.items()
+            if len(set(phases)) > 1
+        }
         overlapping = set()
         previous_key = (0, 0)
         previous_end = 0
@@ -382,105 +439,201 @@ class BlockStreamer:
                 overlapping.update((previous_key, key))
             previous_key, previous_end = key, pointer + size
 
-        non_block = {
-            _storage_key(entry.source)
-            for entry in self.non_block
-            if entry.source.layout == torch.strided and entry.source.numel()
-        }
-        work: dict[int, list[list[_HostTensor]]] = defaultdict(list)
-        for key in sorted(overlapping):
-            entries = sources[key]
-            storage = entries[0].source.untyped_storage()
-            try:
-                if _range_is_pinned(storage, 0, key[1]):
-                    continue
-            except (RuntimeError, OSError):
-                # Leave the range in place when ownership could not be verified.
-                continue
-            if key in non_block:
-                raise HostStorePreparationError("streamed storage is also held by a non-block tensor")
-            work[first_blocks[key]].append(entries)
-        return work
+        for key, work in sorted(sources.items()):
+            phase = min(
+                (ordinals[base] for entry in work.entries for base in entry.mapping_bases),
+                default=private_phase,
+            )
+            pack = work.mapped
+            if work.blocks and not pack and key in overlapping and work.entries[0].arena is None:
+                try:
+                    pack = not _range_is_pinned(work.entries[0].source.untyped_storage(), 0, work.size)
+                except (RuntimeError, OSError):
+                    pass  # A range whose pin state is unknown can still fall back at registration.
+            if work.blocks and pack:
+                owner = min(work.blocks, key=lambda index: (first_phase[index], index))
+                group = groups[first_phase[owner]]
+                group.arenas.setdefault(owner, []).append(work)
+            elif work.mapped:
+                groups[phase].private_copies.append(work)
+            elif phase != private_phase:
+                groups[phase].detach.extend(entry for entry in work.entries if entry.mapping_bases)
+        return groups
+
+    @staticmethod
+    def _publish_storage(
+        conversions: list[tuple[_HostTensor, torch.UntypedStorage]], sample: Callable[[], int],
+    ) -> None:
+        staged = []
+        for entry, storage in conversions:
+            old = entry.source
+            tensor = entry.tensor
+            with torch.inference_mode(tensor.is_inference()):
+                view = torch.empty(0, dtype=old.dtype, device="cpu").set_(
+                    storage, old.storage_offset(), old.shape, old.stride(),
+                )
+                replacement = view
+                if entry.mapping_bases and isinstance(tensor, nn.Parameter):
+                    replacement = nn.Parameter(view, requires_grad=tensor.requires_grad)
+            staged.append((entry, tensor, old, replacement, view))
+        rebound = 0
+        try:
+            for entry, _, _, replacement, view in staged:
+                if entry.mapping_bases:
+                    # A data swap leaves the old tensor's mapped view base alive.
+                    entry.replace(replacement, view)
+                else:
+                    entry.rebind(view)
+                rebound += 1
+                sample()
+        except BaseException:
+            for entry, tensor, old, _, _ in reversed(staged[:rebound]):
+                if entry.mapping_bases:
+                    entry.replace(tensor, old)
+                else:
+                    entry.rebind(old)
+            raise
+
+    @staticmethod
+    def _copy_into(work: _StorageWork, storage: torch.UntypedStorage, length: int) -> None:
+        _storage_bytes(storage, 0, length).copy_(
+            _storage_bytes(work.entries[0].source.untyped_storage(), 0, length)
+        )
 
     def _pack_arena(
-        self,
-        sources: list[list[_HostTensor]],
-        size: int,
-        sample_rss: Callable[[], int],
+        self, sources: list[_StorageWork], size: int, sample: Callable[[], int],
     ) -> dict[tuple[int, int], _Arena]:
         backing = torch.empty(size + 2 * PAGESIZE, dtype=torch.uint8, device="cpu").untyped_storage()
         start = PAGESIZE + (-backing.data_ptr()) % PAGESIZE
         arena = _Arena(backing, start, size)
         offset = start
-        staged = []
+        conversions = []
         regions = {}
-        for entries in sources:
-            old_storage = entries[0].source.untyped_storage()
-            length = old_storage.nbytes()
-            region = backing[offset : offset + length]
-            _storage_bytes(region, 0, length).copy_(_storage_bytes(old_storage, 0, length))
-            for entry in entries:
-                old = entry.source
-                view = torch.empty(0, dtype=old.dtype, device="cpu").set_(
-                    region, old.storage_offset(), old.shape, old.stride(),
-                )
-                staged.append((entry, old, view))
-            regions[(region.data_ptr(), length)] = arena
-            offset += _round_up_to_page(length)
-            sample_rss()
-
-        rebound = 0
-        try:
-            for entry, _, view in staged:
-                entry.rebind(view)
-                rebound += 1
-                sample_rss()
-        except BaseException:
-            # The staged references must survive until every binding can commit or roll back.
-            for entry, old, _ in reversed(staged[:rebound]):
-                entry.rebind(old)
-            raise
-        for entry, _, _ in staged:
+        for work in sources:
+            region = backing[offset : offset + work.size]
+            self._copy_into(work, region, work.size)
+            conversions.extend((entry, region) for entry in work.entries)
+            regions[(region.data_ptr(), work.size)] = arena
+            offset += _round_up_to_page(work.size)
+            sample()
+        self._publish_storage(conversions, sample)
+        for entry, _ in conversions:
             entry.arena = arena
         return regions
 
-    def _convert_overlapping_sources(self) -> None:
+    def _skip_layout(self, reason: str) -> None:
+        self.host_conversion.skipped = reason
+        self.host_api = None
+        self.host_fallback = reason
+        self._warn_once(reason)
+
+    def _convert_host_sources(self) -> None:
         import psutil
 
         metrics = self.host_conversion
-        process = psutil.Process()
-        before = process.memory_info().rss
-        metrics.rss_before_bytes = metrics.rss_peak_bytes = before
+        try:
+            memory = windows_host_memory()
+        except (AttributeError, OSError):
+            memory = None
+        if memory is None:
+            self._skip_layout("fallback_mapping_readback_unavailable")
+            return
+        self.windows_memory = memory
 
         layout = getattr(self.model, "_longcat_host_arenas", None)
         if layout is None:
             layout = self.model._longcat_host_arenas = {}
-        work = self._overlapping_sources(layout)
+        process = psutil.Process()
+        try:
+            groups = self._schedule_conversion(memory, layout)
+            if groups is None:
+                self._skip_layout("fallback_shard_mapping_unknown")
+                return
+            before = process.memory_info()
+            metrics.rss_before_bytes = metrics.rss_peak_bytes = before.rss
+            metrics.private_before_bytes = metrics.private_peak_bytes = before.private
+            metrics.available_physical_bytes, metrics.available_commit_bytes = memory.available()
+            live_shards = {
+                index for index, shard in enumerate(self.shard_mappings)
+                if memory.mapped_base(shard.base) == shard.base
+            }
+        except (psutil.Error, OSError, AttributeError):
+            self._skip_layout("fallback_conversion_preflight_unavailable")
+            return
+
         sizes = {
-            index: sum(_round_up_to_page(_storage_key(entries[0].source)[1]) for entries in sources)
-            for index, sources in work.items()
+            index: sum(_round_up_to_page(work.size) for work in blocks)
+            for group in groups for index, blocks in group.arenas.items()
         }
-        planned_max = max((size + 2 * PAGESIZE for size in sizes.values()), default=0)
-        ceiling = before + planned_max + _CONVERSION_RSS_ALLOWANCE
+        largest_arena = max((size + 2 * PAGESIZE for size in sizes.values()), default=0)
+        metrics.largest_shard_payload_bytes = max(
+            (self.shard_mappings[index].payload_bytes for index in live_shards), default=0,
+        )
+        extra = metrics.largest_shard_payload_bytes + largest_arena + _CONVERSION_PRIVATE_ALLOWANCE
+        metrics.projected_extra_bytes = extra
+        headroom = min(metrics.available_physical_bytes, metrics.available_commit_bytes) - extra
+        if (live_shards or sizes) and headroom < _CONVERSION_FREE_FLOOR:
+            self._skip_layout("fallback_conversion_headroom")
+            return
+        ceiling = before.private + extra
 
-        def sample_rss() -> int:
-            current = process.memory_info().rss
-            metrics.rss_peak_bytes = max(metrics.rss_peak_bytes or 0, current)
-            if current > ceiling:
-                raise HostStorePreparationError("host arena conversion exceeded the working-set bound")
-            return current
+        current_rss = before.rss
 
-        for index, sources in sorted(work.items()):
-            allocation_size = sizes[index] + 2 * PAGESIZE
-            if sample_rss() + allocation_size > ceiling:
-                raise HostStorePreparationError("retained host backing leaves insufficient room for the next arena")
-            metrics.largest_arena_bytes = max(metrics.largest_arena_bytes, allocation_size)
-            # Only this block's transaction owns old storage references. Let them go before the next allocation.
-            layout.update(self._pack_arena(sources, sizes[index], sample_rss))
-            metrics.arena_count += 1
-            sample_rss()
+        def sample() -> int:
+            nonlocal current_rss
+            current = process.memory_info()
+            current_rss = current.rss
+            metrics.rss_peak_bytes = max(metrics.rss_peak_bytes, current.rss)
+            metrics.private_peak_bytes = max(metrics.private_peak_bytes, current.private)
+            if current.private > ceiling:
+                raise HostStorePreparationError("host conversion exceeded the private-commit bound")
+            return current.private
+
+        def check_allocation(size: int) -> None:
+            if sample() + size > ceiling:
+                raise HostStorePreparationError("insufficient private-commit room for the next host allocation")
+
+        for ordinal, group in enumerate(groups):
+            shard = self.shard_mappings[ordinal] if ordinal in live_shards else None
+            shard_private_before = sample()
+            shard_rss_before = current_rss
+            resident_before = memory.mapped_resident_bytes(shard) if shard is not None else 0
+            for index, sources in sorted(group.arenas.items()):
+                allocation_size = sizes[index] + 2 * PAGESIZE
+                check_allocation(allocation_size)
+                metrics.largest_arena_bytes = max(metrics.largest_arena_bytes, allocation_size)
+                layout.update(self._pack_arena(sources, sizes[index], sample))
+                metrics.arena_count += 1
+                sample()
+            for work in group.private_copies:
+                check_allocation(work.size)
+                storage = torch.empty(work.size, dtype=torch.uint8, device="cpu").untyped_storage()
+                self._copy_into(work, storage, work.size)
+                sample()
+                self._publish_storage([(entry, storage) for entry in work.entries], sample)
+            self._publish_storage(
+                [(entry, entry.source.untyped_storage()) for entry in group.detach], sample,
+            )
+            shard_private_after = sample()
+            if shard is not None:
+                resident_after = memory.mapped_resident_bytes(shard)
+                released = memory.mapped_base(shard.base) != shard.base
+                metrics.shards.append(_ShardRelease(
+                    ordinal + 1, shard.payload_bytes, shard_private_before, shard_rss_before, resident_before,
+                    shard_private_after, current_rss, resident_after, released,
+                ))
+                if not released or resident_after:
+                    raise HostStorePreparationError("original shard mapping retained after conversion")
         if not metrics.within_bound:
-            raise HostStorePreparationError("host arena conversion exceeded the working-set bound")
+            raise HostStorePreparationError("host conversion exceeded the private-commit bound")
+        if self.shard_mappings:
+            # Keep the scalar addresses only on this streamer for the final readback. Windows can reuse them later.
+            self.model._longcat_shard_mappings = ()
+
+    def remaining_shard_mappings(self) -> int | None:
+        if self.windows_memory is None:
+            return None
+        return sum(self.windows_memory.mapped_base(shard.base) == shard.base for shard in self.shard_mappings)
 
     def prepare_host_layout(self) -> None:
         """Commit any needed CPU arena conversions before acquiring CUDA registrations."""
@@ -501,7 +654,7 @@ class BlockStreamer:
             start = perf_counter()
             try:
                 with torch.cuda.device(self.device):
-                    self._convert_overlapping_sources()
+                    self._convert_host_sources()
             finally:
                 self.host_conversion.seconds = perf_counter() - start
         self.host_layout_prepared = True
@@ -692,6 +845,7 @@ def _streaming_model(
     """Place blocks for the lifetime of this context and yield the original DiT."""
     streamer = BlockStreamer(model, layers_attr, target_device, prefetch_count)
     try:
+        streamer.place_non_block()
         yield model
     finally:
         streamer.close()

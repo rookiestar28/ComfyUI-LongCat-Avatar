@@ -8,6 +8,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from safetensors.torch import save_file, load_file as safe_load_file
 
+from ...streaming_host_mappings import describe_shard, windows_host_memory
+
 
 class QuantizedLinear(nn.Module):
     """INT8 weight-only quantized linear layer with per-channel symmetric quantization."""
@@ -247,27 +249,38 @@ def load_quantized_dit(
     if os.path.exists(index_path) and single_file is None:
         with open(index_path, "r") as f:
             index = json.load(f)
-        # Load from shards
-        shard_files = set(index["weight_map"].values())
-        state_dict = {}
-        for shard_file in sorted(shard_files):
-            shard_path = os.path.join(quantized_dir, shard_file)
-            shard_dict = safe_load_file(shard_path, device="cpu")
-            state_dict.update(shard_dict)
+        files = [os.path.join(quantized_dir, shard) for shard in sorted(set(index["weight_map"].values()))]
+    elif single_file:
+        files = [single_file]
     else:
-        # Single file fallback
-        if single_file:
-            state_dict = safe_load_file(single_file, device="cpu")
-        else:
-            files = [f for f in os.listdir(quantized_dir) if f.endswith(".safetensors") and "index" not in f]
-            state_dict = {}
-            for f in sorted(files):
-                shard_dict = safe_load_file(os.path.join(quantized_dir, f), device="cpu")
-                state_dict.update(shard_dict)
+        files = [
+            os.path.join(quantized_dir, name)
+            for name in sorted(os.listdir(quantized_dir))
+            if name.endswith(".safetensors") and "index" not in name
+        ]
+
+    try:
+        host_memory = windows_host_memory()
+    except (AttributeError, OSError):
+        host_memory = None
+    shard_mappings = []
+    state_dict = {}
+    for path in files:
+        shard_dict = safe_load_file(path, device="cpu")
+        if host_memory is not None:
+            try:
+                mapping = describe_shard(host_memory, path, shard_dict)
+            except OSError:
+                mapping = None
+            if mapping is not None:
+                shard_mappings.append(mapping)
+        state_dict.update(shard_dict)
+        del shard_dict
 
     X=model.load_state_dict(state_dict, strict=True,assign=True) # Load weights and cast to bfloat16 for non-quantized params
     print("Load state dict result:", X)
     del state_dict  # Free memory
+    model._longcat_shard_mappings = tuple(shard_mappings)
     model.eval()
 
     # Cast non-quantized parameters (Conv3d, LayerNorm, etc.) to bfloat16

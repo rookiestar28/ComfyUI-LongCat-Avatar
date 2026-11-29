@@ -86,12 +86,22 @@ def run(args):
     evidence.observe("after", streamer)
     registered = report["by_reason"].get("registered", {}).get("bytes", 0)
     retained_source_ranges = evidence.same_source_ranges(block_sources(dit))
+    try:
+        mappings_after_close = streamer.remaining_shard_mappings()
+    except OSError:
+        mappings_after_close = None
+        errors.append({"phase": "post_close_mapping_readback", "error_type": "OSError"})
+    releases = streamer.host_conversion.shards
+    expected_ordinals = list(range(1, len(streamer.shard_mappings) + 1))
+    released_in_order = bool(expected_ordinals) and [row.ordinal for row in releases if row.released] == expected_ordinals
     report.update(
         status="PASS" if (
             not errors
             and 0 < registered == report["total_block_bytes"] == evidence.samples["peak"]["cuda_pinned_source_bytes"]
             and set(report["by_reason"]) == {"registered"}
             and streamer.host_conversion.within_bound
+            and released_in_order
+            and mappings_after_close == 0
             and retained_source_ranges
             and evidence.passes(streamer.budget)
         ) else "QUESTION",
@@ -109,6 +119,8 @@ def run(args):
         unregistration_seconds=unregistration_seconds,
         host_conversion=conversion_readback(streamer),
         host_memory=evidence.samples,
+        shard_mappings_released_in_order=released_in_order,
+        original_mappings_after_close=mappings_after_close,
         retained_source_ranges_after_close=retained_source_ranges,
         errors=errors,
     )

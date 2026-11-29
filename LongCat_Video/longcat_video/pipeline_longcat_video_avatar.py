@@ -336,7 +336,13 @@ class LongCatVideoAvatarPipeline:
         if device is None:
             return _streaming_model(self.dit, "blocks", torch.device("cuda"), streaming_prefetch_count)
         if getattr(self, "_dit_streamer", None) is None:
-            self._dit_streamer = BlockStreamer(self.dit, "blocks", device, streaming_prefetch_count)
+            streamer = BlockStreamer(self.dit, "blocks", device, streaming_prefetch_count)
+            try:
+                streamer.place_non_block()
+            except BaseException:
+                streamer.close()
+                raise
+            self._dit_streamer = streamer
         return nullcontext(self.dit)
 
 

@@ -1,6 +1,9 @@
 """CPU regression tests for the DiT streaming and generation boundaries."""
 
 from contextlib import ExitStack
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -14,13 +17,19 @@ except ModuleNotFoundError as exc:
         raise
     raise unittest.SkipTest("DiT streaming tests require the PyTorch test tier") from exc
 
-from LongCat_Video.layer_streaming import BlockStreamer, HostStorePreparationError, _HostTensor, _streaming_model
+from LongCat_Video.layer_streaming import (
+    BlockStreamer,
+    HostStorePreparationError,
+    _HostTensor,
+    _streaming_model,
+)
 from LongCat_Video.lora_mix_contract import restore_lora_mix_baseline
 from LongCat_Video.memory_lifecycle import estimate_longcat_memory
 from LongCat_Video.longcat_video.modules.avatar.longcat_video_dit_avatar import LongCatVideoAvatarTransformer3DModel
 from LongCat_Video.longcat_video.modules.lora_utils import LoRAModule, LoRANetwork
 from LongCat_Video.longcat_video.pipeline_longcat_video_avatar import LongCatVideoAvatarPipeline
 from LongCat_Video.performance_contract import apply_runtime_plan, build_runtime_plan, cleanup_runtime_plan
+from LongCat_Video.streaming_host_mappings import describe_shard, windows_host_memory
 from scripts.streaming_host_evidence import HostEvidence, block_sources, coverage, streamer_sources
 
 
@@ -102,6 +111,18 @@ class CpuTransfers:
         self.copy_modes = []
         tensor_to = torch.Tensor.to
         stream = ImmediateStream()
+        if sys.platform != "win32":
+            import psutil
+
+            process = psutil.Process()
+
+            def memory_info():
+                rss = process.memory_info().rss
+                return SimpleNamespace(rss=rss, private=rss)
+
+            memory = SimpleNamespace(mapped_base=lambda pointer: None, available=lambda: (1 << 48, 1 << 48))
+            stack.enter_context(patch("LongCat_Video.layer_streaming.windows_host_memory", return_value=memory))
+            stack.enter_context(patch("psutil.Process", return_value=SimpleNamespace(memory_info=memory_info)))
 
         def transfer(tensor, *args, **kwargs):
             device = kwargs.get("device", args[0] if args else None)
@@ -155,6 +176,141 @@ class LayerStreamingReproductionTests(unittest.TestCase):
         stack.enter_context(torch.no_grad())
         self.transfers = CpuTransfers(stack)
         self.dit = ToyDiT()
+
+    def mapped_fixture(self):
+        from safetensors.torch import load_file, save_file
+
+        worktree = Path(__file__).resolve().parents[1]
+        temp = Path(self.enterContext(TemporaryDirectory(dir=worktree)))
+        model = nn.Module()
+        model.blocks = nn.ModuleList(nn.Module() for _ in range(2))
+        for owner, key in ((model.blocks[0], "first"), (model.blocks[0], "second"), (model.blocks[1], "weight")):
+            owner.register_buffer(key, torch.empty(4096, dtype=torch.uint8, device="meta"))
+        model.register_buffer("outer", torch.empty(4096, dtype=torch.uint8, device="meta"))
+        model.register_buffer("retained_base", torch.empty(4096, dtype=torch.uint8, device="meta"))
+        model.register_parameter("scale", nn.Parameter(torch.empty(4096, device="meta")))
+        shards = (
+            {"blocks.0.first": torch.full((4096,), 11, dtype=torch.uint8), "outer": torch.ones(4096, dtype=torch.uint8)},
+            {
+                "blocks.0.second": torch.full((4096,), 22, dtype=torch.uint8),
+                "blocks.1.weight": torch.full((4096,), 33, dtype=torch.uint8),
+                "retained_base": torch.full((4096,), 44, dtype=torch.uint8),
+                "scale": torch.full((4096,), 1.5),
+            },
+        )
+        state = {}
+        metadata = []
+        memory = windows_host_memory()
+        for index, shard in enumerate(shards):
+            path = temp / f"shard-{index}.safetensors"
+            save_file(shard, path)
+            loaded = load_file(path, device="cpu")
+            mapping = describe_shard(memory, path, loaded)
+            self.assertIsNotNone(mapping)
+            metadata.append(mapping)
+            state.update(loaded)
+        model.load_state_dict(state, strict=True, assign=True)
+        model.blocks[0].register_buffer("first_alias", model.blocks[0].first, persistent=False)
+        model.scale.data = model.scale.data.to(torch.bfloat16)
+        model.retained_base.data = model.retained_base.clone()
+        model._longcat_shard_mappings = tuple(metadata)
+        return model, memory.mapped_base
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows file-mapping readback")
+    def test_mapped_shards_release_straddler_and_non_block_owners_before_registration(self):
+        model, mapped = self.mapped_fixture()
+        original = [shard.base for shard in model._longcat_shard_mappings]
+        retained_base_id = id(model.retained_base)
+        scale_pointer = model.scale.data_ptr()
+        streamer = BlockStreamer(model, "blocks", torch.device("cuda"), 1)
+        self.addCleanup(streamer.close)
+        streamer.prepare_host_store()
+        self.assertEqual([mapped(base) for base in original], [None, None])
+        self.assertEqual(streamer.host_conversion.straddling_blocks, {0: [1, 2]})
+        self.assertEqual([row.ordinal for row in streamer.host_conversion.shards if row.released], [1, 2])
+        self.assertTrue(streamer.host_conversion.within_bound)
+        self.assertNotEqual(id(model.retained_base), retained_base_id)
+        self.assertEqual(model.scale.data_ptr(), scale_pointer)
+        self.assertEqual(model.scale.dtype, torch.bfloat16)
+        self.assertEqual(coverage(streamer)["registered_by_path"]["arena"]["bytes"], 3 * 4096)
+        self.assertEqual(model.outer[0].item(), 1)
+        self.assertEqual(model.retained_base[0].item(), 44)
+        self.assertEqual(model.blocks[0].first[0].item(), 11)
+        self.assertIs(model.blocks[0].first, model.blocks[0].first_alias)
+        self.assertNotIn("blocks.0.first_alias", model.state_dict())
+        self.assertEqual(model.blocks[0].second[0].item(), 22)
+        self.assertEqual(model.blocks[1].weight[0].item(), 33)
+        streamer.close()
+        self.assertEqual(streamer.remaining_shard_mappings(), 0)
+        with _streaming_model(model, "blocks", torch.device("cuda"), 1):
+            next_streamer = model._longcat_block_streamer
+            next_streamer.prepare_host_store()
+            self.assertEqual(next_streamer.host_conversion.arena_count, 0)
+            self.assertEqual(coverage(next_streamer)["registered_by_path"]["arena"]["bytes"], 3 * 4096)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows file-mapping readback")
+    def test_mapped_binding_failure_restores_shared_buffer_bindings(self):
+        model, mapped = self.mapped_fixture()
+        bases = [shard.base for shard in model._longcat_shard_mappings]
+        first_id = id(model.blocks[0].first)
+        second_id = id(model.blocks[0].second)
+        original_replace = _HostTensor.replace
+        changed = []
+
+        def fail_after_first(entry, tensor, source):
+            if len(changed) == 1:
+                changed.append("failed")
+                raise RuntimeError("mapped publication interrupted")
+            changed.append("published")
+            original_replace(entry, tensor, source)
+
+        with patch.object(_HostTensor, "replace", fail_after_first):
+            streamer = BlockStreamer(model, "blocks", torch.device("cuda"), 1)
+            self.addCleanup(streamer.close)
+            with self.assertRaisesRegex(RuntimeError, "mapped publication interrupted"):
+                streamer.prepare_host_store()
+        self.assertEqual(changed, ["published", "failed", "published"])
+        self.assertEqual(id(model.blocks[0].first), first_id)
+        self.assertEqual(id(model.blocks[0].second), second_id)
+        self.assertIs(model.blocks[0].first, model.blocks[0].first_alias)
+        self.assertEqual([mapped(base) for base in bases], bases)
+        self.assertFalse(self.transfers.registration_calls)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows file-mapping readback")
+    def test_external_view_holds_shard_and_stops_before_next_arena(self):
+        model, mapped = self.mapped_fixture()
+        first, second = model._longcat_shard_mappings
+        blocked_view = model.blocks[0].first.detach()
+        later_pointer = model.blocks[1].weight.data_ptr()
+        streamer = BlockStreamer(model, "blocks", torch.device("cuda"), 1)
+        self.addCleanup(streamer.close)
+        with self.assertRaisesRegex(HostStorePreparationError, "shard mapping retained"):
+            streamer.prepare_host_store()
+        self.assertEqual(model.blocks[1].weight.data_ptr(), later_pointer)
+        self.assertEqual(mapped(first.base), first.base)
+        self.assertEqual(mapped(second.base), second.base)
+        self.assertFalse(self.transfers.registration_calls)
+        del blocked_view
+        self.assertIsNone(mapped(first.base))
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows file-mapping readback")
+    def test_shard_conversion_requires_both_physical_and_commit_headroom(self):
+        from LongCat_Video.streaming_host_mappings import WindowsHostMemory
+
+        model, mapped = self.mapped_fixture()
+        bases = [shard.base for shard in model._longcat_shard_mappings]
+        for available in ((32 * 1024**3, 100 * 1024**3), (100 * 1024**3, 32 * 1024**3)):
+            streamer = BlockStreamer(model, "blocks", torch.device("cuda"), 1)
+            try:
+                with patch.object(WindowsHostMemory, "available", return_value=available):
+                    with self.assertLogs("LongCat_Video.layer_streaming", "WARNING") as warnings:
+                        streamer.prepare_host_store()
+                self.assertEqual(len(warnings.records), 1)
+                self.assertEqual(streamer.host_conversion.skipped, "fallback_conversion_headroom")
+                self.assertEqual([mapped(base) for base in bases], bases)
+                self.assertFalse(self.transfers.registration_calls)
+            finally:
+                streamer.close()
 
     def pipeline(self):
         pipeline = LongCatVideoAvatarPipeline.__new__(LongCatVideoAvatarPipeline)
@@ -315,6 +471,7 @@ class LayerStreamingReproductionTests(unittest.TestCase):
             patch.object(torch.cuda, "is_available", return_value=False),
             patch("psutil.virtual_memory", return_value=SimpleNamespace(total=None)),
             patch.object(torch.cuda, "cudart", return_value=object()),
+            patch("LongCat_Video.layer_streaming.windows_host_memory", return_value=None),
         )
         for fallback in fallbacks:
             with self.assertLogs("LongCat_Video.layer_streaming", "WARNING") as logs:
@@ -463,12 +620,14 @@ class LayerStreamingReproductionTests(unittest.TestCase):
                 raise RuntimeError("test rebind failure")
             original_rebind(entry, view)
 
-        with _streaming_model(self.dit, "blocks", torch.device("cuda"), 1):
-            streamer = self.dit._longcat_block_streamer
+        streamer = BlockStreamer(self.dit, "blocks", torch.device("cuda"), 1)
+        try:
             with patch.object(_HostTensor, "rebind", fail_on_alias):
                 with self.assertRaisesRegex(RuntimeError, "test rebind failure"):
                     streamer.prepare_host_store()
             self.assertEqual([tensor.data_ptr() for tensor in (large, weight, alias)], pointers)
+        finally:
+            streamer.close()
         self.assertFalse(self.transfers.registration_calls)
         self.assertFalse(self.dit._longcat_host_arenas)
 
@@ -512,28 +671,29 @@ class LayerStreamingReproductionTests(unittest.TestCase):
         old = weakref.ref(large.untyped_storage())
         original_second_pointer = weight.data_ptr()
         before = 128 * 1024 * 1024
-        rss = before
+        private = before
         original_pack = BlockStreamer._pack_arena
 
-        def retain_first_allocation(streamer, sources, size, sample_rss):
-            nonlocal rss
-            regions = original_pack(streamer, sources, size, sample_rss)
+        def retain_first_allocation(streamer, sources, size, sample):
+            nonlocal private
+            regions = original_pack(streamer, sources, size, sample)
             self.assertIsNone(old(), "committed storage references must be dropped before the next block")
-            rss = before + 64 * 1024 * 1024 + 2 * page
+            private = before + 64 * 1024 * 1024 + 2 * page
             return regions
 
+        streamer = BlockStreamer(self.dit, "blocks", torch.device("cuda"), 1)
+        self.addCleanup(streamer.close)
         with (
             patch("psutil.Process") as process,
             patch.object(BlockStreamer, "_pack_arena", autospec=True, side_effect=retain_first_allocation) as pack,
-            _streaming_model(self.dit, "blocks", torch.device("cuda"), 1),
         ):
-            process.return_value.memory_info.side_effect = lambda: SimpleNamespace(rss=rss)
-            streamer = self.dit._longcat_block_streamer
-            with self.assertRaisesRegex(HostStorePreparationError, "retained host backing"):
+            process.return_value.memory_info.side_effect = lambda: SimpleNamespace(rss=4 * before, private=private)
+            with self.assertRaisesRegex(HostStorePreparationError, "insufficient private-commit room"):
                 streamer.prepare_host_store()
             metrics = streamer.host_conversion
-            self.assertEqual(metrics.rss_before_bytes, before)
-            self.assertEqual(metrics.rss_peak_bytes, rss)
+            self.assertEqual(metrics.private_before_bytes, before)
+            self.assertEqual(metrics.private_peak_bytes, private)
+            self.assertEqual(metrics.rss_peak_bytes, 4 * before)
             self.assertEqual(metrics.largest_arena_bytes, 4 * page)
             self.assertTrue(metrics.within_bound)
             self.assertEqual(metrics.arena_count, 1)
