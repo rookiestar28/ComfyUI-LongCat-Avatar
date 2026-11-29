@@ -19,6 +19,7 @@ SELECTOR = REPO_ROOT / "js" / "longcat_model_selector.js"
 WORKFLOW = REPO_ROOT / "example_workflows" / "longcat-avatar1.5.json"
 V15_MODES = ["single_file_safetensors", "official_sharded", "official_int8_sharded"]
 V16_MODES = ["official_v16_sharded", "official_v16_int8_sharded"]
+CONVROT_MODE = "comfyorg_v16_int8_convrot_single_file"
 V15_INPUTS = ["inference_weight_mode", "attention_mode", "auto_download_missing_weights", "vae", "lora"]
 V15_SELECTOR_ENTRIES = {
     "single_file_safetensors": {
@@ -115,7 +116,7 @@ class Avatar15SurfaceCharacterizationTests(unittest.TestCase):
         with loaded_longcat_node_module() as node_module:
             schema = node_module.LongCat_Video_SM_Model.define_schema()
 
-            self.assertEqual([port.name for port in schema.inputs], [*V15_INPUTS, "companion_asset_source"])
+            self.assertEqual([port.name for port in schema.inputs], [*V15_INPUTS, "companion_asset_source", "comfyorg_dit_file"])
             self.assertEqual(list(_port(schema, "inference_weight_mode").options)[:3], V15_MODES)
             self.assertEqual(node_module.INFERENCE_WEIGHT_MODES[:3], V15_MODES)
 
@@ -204,9 +205,9 @@ class Avatar16SurfaceTests(unittest.TestCase):
         with loaded_longcat_node_module() as node_module:
             schema = node_module.LongCat_Video_SM_Model.define_schema()
 
-            self.assertEqual(list(_port(schema, "inference_weight_mode").options), V15_MODES + V16_MODES)
-            self.assertEqual(node_module.INFERENCE_WEIGHT_MODES, V15_MODES + V16_MODES)
-            self.assertEqual([port.name for port in schema.inputs], [*V15_INPUTS, "companion_asset_source"])
+            self.assertEqual(list(_port(schema, "inference_weight_mode").options), V15_MODES + V16_MODES + [CONVROT_MODE])
+            self.assertEqual(node_module.INFERENCE_WEIGHT_MODES, V15_MODES + V16_MODES + [CONVROT_MODE])
+            self.assertEqual([port.name for port in schema.inputs], [*V15_INPUTS, "companion_asset_source", "comfyorg_dit_file"])
 
     def test_default_checkpoint_names_follow_the_avatar_v16_layout(self):
         with loaded_longcat_node_module() as node_module:
@@ -305,7 +306,8 @@ class Avatar16SurfaceTests(unittest.TestCase):
     def test_selector_shows_the_avatar_v16_cards_after_the_avatar_v15_cards(self):
         modes = _selector_modes()
 
-        self.assertEqual(list(modes), V15_MODES + V16_MODES)
+        self.assertEqual(list(modes), V15_MODES + V16_MODES + [CONVROT_MODE])
+        self.assertEqual(modes[CONVROT_MODE]["title"], "Comfy-Org 1.6 ConvRot")
         for key, expected in V16_SELECTOR_ENTRIES.items():
             with self.subTest(mode=key):
                 self.assertEqual(modes[key], expected)

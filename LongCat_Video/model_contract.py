@@ -9,6 +9,7 @@ from .companion_assets import CompanionPaths
 from .companion_lora import validate_comfyorg_lora_headers
 from .checkpoint_contract import (
     COMFYORG_COMPANION_ASSETS,
+    COMFYORG_V16_INT8_CONVROT,
     OFFICIAL_COMPANION_ASSETS,
     validate_companion_asset_source,
     AVATAR_V16,
@@ -236,6 +237,11 @@ def resolve_avatar_model_contract(
         # Avatar 1.6 has no single-file mode; refuse it here, before the Avatar 1.5 single-file checks.
         require_model_type_for_source(checkpoint_source, resolved_model_type)
         model_format = detect_dit_format(model_path)
+    elif checkpoint_source == COMFYORG_V16_INT8_CONVROT:
+        require_model_type_for_source(checkpoint_source, resolved_model_type)
+        if not model_path or os.path.splitext(model_path)[1].lower() != ".safetensors":
+            raise ValueError("Comfy-Org ConvRot requires a local safetensors DiT in models/diffusion_models.")
+        model_format = "safetensors"
     elif checkpoint_source in OFFICIAL_CHECKPOINT_SOURCES:
         # The source and the model type must agree; validate_checkpoint_source fails closed on a mismatch.
         checkpoint_spec = validate_checkpoint_source(
@@ -264,7 +270,7 @@ def resolve_avatar_model_contract(
 
     resolved_model_path = (
         _require_file(model_path, "DiT model")
-        if checkpoint_source == SINGLE_FILE_SAFETENSORS
+        if checkpoint_source in (SINGLE_FILE_SAFETENSORS, COMFYORG_V16_INT8_CONVROT)
         else None
     )
     resolved_vae_path = _require_file(companion_paths.vae if companion_paths is not None else vae_path, "VAE model")
@@ -280,7 +286,7 @@ def resolve_avatar_model_contract(
             resolved_lora_path = _require_file(companion_paths.dmd, "Comfy-Org DMD LoRA under models/loras")
             resolved_opsd_path = _require_file(companion_paths.opsd, "Comfy-Org OPSD LoRA under models/loras")
             validate_comfyorg_lora_headers(resolved_lora_path, resolved_opsd_path)
-        if distill_checkpoint_path and os.fspath(distill_checkpoint_path) != "none":
+        if companion_paths is None and distill_checkpoint_path and os.fspath(distill_checkpoint_path) != "none":
             ignored_lora_selection = safe_display_path(distill_checkpoint_path)
     else:
         resolved_lora_path = _require_file(distill_checkpoint_path, "Avatar v1.5 distill LoRA")
@@ -346,8 +352,6 @@ def describe_ignored_lora_selection(contract: AvatarModelContract) -> str | None
     """Return a one-line, public-safe note when a LoRA selected in the node is not used, else ``None``."""
     if contract.ignored_lora_selection is None:
         return None
-    if contract.companion_asset_source == COMFYORG_COMPANION_ASSETS:
-        return f"Avatar 1.6 uses the Comfy-Org DMD and OPSD LoRAs; the selected LoRA '{contract.ignored_lora_selection}' is ignored."
     return (
         f"Avatar 1.6 uses the DMD and OPSD LoRAs from the checkpoint (loraA, loraB); "
         f"the selected LoRA '{contract.ignored_lora_selection}' is ignored."

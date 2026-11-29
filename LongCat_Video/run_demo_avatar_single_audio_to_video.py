@@ -28,6 +28,7 @@ from .model_contract import (
 from .checkpoint_contract import COMFYORG_COMPANION_ASSETS, OFFICIAL_COMPANION_ASSETS
 from .companion_assets import CompanionPaths
 from .companion_vae import convert_wan21_vae
+from .convrot_loader import load_convrot_dit
 from .model_loading_contract import load_indexed_safetensors_state_dict, resolve_dit_load_plan
 from .attention_contract import (
     apply_attention_mode_to_config,
@@ -155,7 +156,16 @@ def load_longcat_video_model(model_path,vae_path,distill_checkpoint_path="", nod
 
     load_plan = resolve_dit_load_plan(contract)
     if contract.model_format in ("safetensors", "sharded_safetensors"):
-        if load_plan.loader_kind == "official_sharded_int8":
+        if load_plan.loader_kind == "comfyorg_convrot":
+            if load_plan.single_file is None:
+                raise ValueError("The ConvRot load plan requires a local DiT file.")
+            config = get_config(contract.dit_config_dir, cp_split_hw=[1, 1])
+            config = apply_attention_mode_to_config(config, attention_mode)
+            print_attention_diagnostics(attention_mode, config)
+            dit = load_convrot_dit(
+                load_plan.single_file, lambda: LongCatVideoAvatarTransformer3DModel.from_config(config)
+            )
+        elif load_plan.loader_kind == "official_sharded_int8":
             print("[INFO] Loading official sharded INT8 quantized DiT model...")
             dit = load_quantized_dit(
                 load_plan.checkpoint_root,

@@ -13,6 +13,8 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 ## Last Update
 
+**Comfy-Org ConvRot INT8 for Avatar 1.6.** The Model node can load the local single-file DiT with the Comfy-Org companion set. See [Comfy-Org ConvRot single-file DiT](#comfy-org-convrot-single-file-dit) for setup.
+
 <details>
 
 <summary><strong>Comfy-Org companion assets for Avatar 1.6</strong></summary>
@@ -320,7 +322,7 @@ Automatic download coverage:
 
 ### Comfy-Org companion assets for Avatar 1.6
 
-Set the model node's `companion_asset_source` to `comfyorg` with `official_v16_sharded` or `official_v16_int8_sharded`. Keep the corresponding official DiT, index, and configuration under `ComfyUI/models/longcat/`. Install the companion files from [Comfy-Org/LongCat-Video-Avatar](https://huggingface.co/Comfy-Org/LongCat-Video-Avatar) manually. The model node does not automatically download the companion files it resolves.
+Set the model node's `companion_asset_source` to `comfyorg` with either official Avatar 1.6 sharded mode or the Comfy-Org ConvRot mode. For an official sharded mode, keep the corresponding DiT, index, and configuration under `ComfyUI/models/longcat/`. Install the companion files from [Comfy-Org/LongCat-Video-Avatar](https://huggingface.co/Comfy-Org/LongCat-Video-Avatar) manually. The model node does not automatically download the companion files it resolves.
 
 | File | Folder under `ComfyUI/models/` | Use |
 | --- | --- | --- |
@@ -335,9 +337,17 @@ The LoRA widget can stay at `none`. Choose each encoder independently of the mod
 - For text, connect Core **Load CLIP** with the Wan type to the `clip` input for Comfy-Org UMT5. Core CLIP conditioning must fit the 512-token limit. Leave `clip` disconnected to use official UMT5, which follows the Text Encode node’s `auto_download_missing_text_encoder` setting.
 - For audio, connect Core **Load Audio Encoder** to the required `audio_encoder` input for Comfy-Org Whisper. To use official Whisper, connect **LongCat Avatar Whisper** to the same input.
 
+### Comfy-Org ConvRot single-file DiT
+
+1. Place [`longcat-avatar-1.6_int8_convrot.safetensors`](https://huggingface.co/Comfy-Org/LongCat-Video-Avatar/blob/440839e15db90ec3ccd2dab1a5ac5e5252adec6e/diffusion_models/longcat-avatar-1.6_int8_convrot.safetensors) in `ComfyUI/models/diffusion_models/` or a subfolder such as `Longcat/`.
+2. Choose `comfyorg_v16_int8_convrot_single_file` in the Model node and set `companion_asset_source` to `comfyorg`. Install both companion LoRAs and choose the Wan 2.1 VAE as described above.
+3. Leave `comfyorg_dit_file` at `auto` when only one file has the standard name. If several paths match, choose the exact relative path. If several configured roots contain that path, keep one copy.
+
+This mode uses INT8 weights and restores each linear's weights to the inference dtype for the current forward. The `attention_mode` setting still selects attention independently. Choose `comfy_kitchen_int8` on a supported CUDA setup or `sdpa` for standard PyTorch attention. This mode uses local files and does not require a native Core LongCat Avatar node or official DiT shards.
+
 ## Inference Weight Modes
 
-`(auto)Load LongCat Avatar Model` exposes five supported inference weight modes. The selected mode determines the DiT source automatically; there is no separate `diffusion_models` or `official_checkpoint` selector on the node.
+`(auto)Load LongCat Avatar Model` exposes six inference weight modes. The mode selects the DiT source. The `comfyorg_dit_file` widget applies only to the ConvRot mode.
 
 | Mode | Auto-selected source | Expected files |
 | --- | --- | --- |
@@ -346,8 +356,9 @@ The LoRA widget can stay at `none`. Choose each encoder independently of the mod
 | `official_int8_sharded` | `LongCat-Video-Avatar-1.5/base_model_int8/quantized_model.safetensors.index.json` | Official `base_model_int8/` index, `quantization_config.json`, and all referenced shards |
 | `official_v16_sharded` | `LongCat-Video-Avatar-1.6/base_model/diffusion_pytorch_model.safetensors.index.json` | Official Avatar 1.6 `base_model/` `config.json`, index, and all referenced shards, plus `loraA/lora.safetensors` and `loraB/lora.safetensors` |
 | `official_v16_int8_sharded` | `LongCat-Video-Avatar-1.6/base_model_int8/quantized_model.safetensors.index.json` | Official Avatar 1.6 `base_model_int8/` `config.json`, `quantization_config.json`, index, and all referenced shards, plus `loraA/lora.safetensors` and `loraB/lora.safetensors` |
+| `comfyorg_v16_int8_convrot_single_file` | `longcat-avatar-1.6_int8_convrot.safetensors` | One local ConvRot DiT under `ComfyUI/models/diffusion_models/`, with both Comfy-Org LoRAs and Wan 2.1 VAE |
 
-The mode also selects the Avatar version. The three Avatar 1.5 modes build an Avatar 1.5 model, and the two `official_v16_*` modes build an Avatar 1.6 model, which needs `model_version` set to `avatar-v1.6` on `LongCat Avatar Audio Encode`.
+The mode also selects the Avatar version. The two `official_v16_*` modes and the ConvRot mode build an Avatar 1.6 model. Set `model_version` to `avatar-v1.6` on `LongCat Avatar Audio Encode` for those modes.
 
 Single-file mode loads the default merged/community DiT filename from `ComfyUI/models/diffusion_models/`. Official sharded modes pin automatic downloads to immutable source revisions and validate the checkpoint index JSON, required config files, every referenced shard, tensor-key coverage, allowed dtype, model shape compatibility, and declared tensor byte total before applying the state dictionary.
 

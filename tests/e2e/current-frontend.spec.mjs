@@ -393,7 +393,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
     expect.soft(preChangeInventory.namedValues ?? {}).not.toHaveProperty(
       "longcat_inference_weight_mode_selector",
     );
-    expect.soft(preChangeInventory.workflowValues).toEqual([...legacyModelValues, "official"]);
+    expect.soft(preChangeInventory.workflowValues).toEqual([...legacyModelValues, "official", "auto"]);
     expect.soft(liveOptionLabels).toContain("future_host_mode");
     expect.soft(liveOptionLabels.filter((label) => label === "future_host_mode")).toHaveLength(1);
     expect.soft(selector.locator(".longcat-model-dropdown__title b")).toHaveCount(0);
@@ -465,13 +465,14 @@ test.describe("current ComfyUI frontend browser contract", () => {
     });
     expect(roundTripState.serializedValue).toBe("official_int8_sharded");
     expect(roundTripState.widgetValue).toBe("official_int8_sharded");
-    const expectedRoundTripValues = ["official_int8_sharded", ...legacyModelValues.slice(1), "official"];
+    const expectedRoundTripValues = ["official_int8_sharded", ...legacyModelValues.slice(1), "official", "auto"];
     expect(roundTripState.workflowValues).toEqual(expectedRoundTripValues);
     expect(roundTripState.namedValues ?? {}).not.toHaveProperty(
       "longcat_inference_weight_mode_selector",
     );
     expect(roundTripState.promptInputs).toMatchObject({
       companion_asset_source: "official",
+      comfyorg_dit_file: "auto",
       inference_weight_mode: "official_int8_sharded",
     });
     expect(roundTripState.promptInputs).not.toHaveProperty(
@@ -612,6 +613,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
       "LongCat-Video-Avatar-vae.safetensors",
       "longcat-avatar-dmd_lora.safetensors",
       "official",
+      "auto",
     ]);
     expect(migration.oldMissingBoolean.promptInputs).toMatchObject(
       migration.oldMissingBoolean.values,
@@ -632,6 +634,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
       "LongCat-Video-Avatar-vae.safetensors",
       "longcat-avatar-dmd_lora.safetensors",
       "official",
+      "auto",
     ]);
     expect(migration.invalidCurrentValue.label).toBe("retired_host_mode");
     expect(migration.invalidCurrentValue.values.inference_weight_mode).toBe(
@@ -645,6 +648,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
       "LongCat-Video-Avatar-vae.safetensors",
       "longcat-avatar-dmd_lora.safetensors",
       "official",
+      "auto",
     ]);
     expect(migration.namedAuthority.values).toEqual({
       attention_mode: "sdpa",
@@ -660,6 +664,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
       "LongCat-Video-Avatar-vae.safetensors",
       "longcat-avatar-dmd_lora.safetensors",
       "official",
+      "auto",
     ]);
     expect(migration.namedAuthority.label).toBe("Official INT8");
     for (const state of Object.values(migration)) {
@@ -1610,7 +1615,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
         expect.objectContaining({ name: "longcat_inference_weight_mode_selector" }),
       ]),
     );
-    expect(promotion.innerWorkflowValues).toEqual([...legacyModelValues, "official"]);
+    expect(promotion.innerWorkflowValues).toEqual([...legacyModelValues, "official", "auto"]);
     expect(promotion.innerNamedValues ?? {}).not.toHaveProperty(
       "longcat_inference_weight_mode_selector",
     );

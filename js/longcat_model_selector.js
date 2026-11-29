@@ -41,6 +41,13 @@ const MODES = {
     path: "ComfyUI/models/longcat/LongCat-Video-Avatar-1.6/base_model_int8/",
     icon: "chip",
   },
+  comfyorg_v16_int8_convrot_single_file: {
+    title: "Comfy-Org 1.6 ConvRot",
+    badge: "LOCAL",
+    detail: "Avatar 1.6 INT8 weight-only DiT",
+    path: "ComfyUI/models/diffusion_models/longcat-avatar-1.6_int8_convrot.safetensors",
+    icon: "chip",
+  },
 };
 
 const ICONS = {

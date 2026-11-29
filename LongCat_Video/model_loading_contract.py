@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .checkpoint_contract import (
+    COMFYORG_V16_INT8_CONVROT,
     OFFICIAL_INT8_SHARDED,
     OFFICIAL_SHARDED,
     OFFICIAL_V16_INT8_SHARDED,
@@ -41,6 +42,17 @@ def resolve_dit_load_plan(contract: object) -> DitLoadPlan:
             single_file=model_path,
             shard_paths=(),
             use_int8=use_int8,
+        )
+
+    if source_kind == COMFYORG_V16_INT8_CONVROT:
+        return DitLoadPlan(
+            loader_kind="comfyorg_convrot",
+            checkpoint_root=None,
+            subfolder=None,
+            index_path=None,
+            single_file=getattr(contract, "model_path", None),
+            shard_paths=(),
+            use_int8=True,
         )
 
     # Avatar 1.6 ships the same official shard layout (index file and folders), so it reuses the same loader kinds.

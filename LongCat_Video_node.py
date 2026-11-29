@@ -59,6 +59,7 @@ from .LongCat_Video.attention_contract import ATTENTION_MODES
 from .LongCat_Video.companion_assets import resolve_comfyorg_companions
 from .LongCat_Video.checkpoint_contract import (
     COMFYORG_COMPANION_ASSETS,
+    COMFYORG_V16_INT8_CONVROT,
     COMPANION_ASSET_SOURCES,
     OFFICIAL_COMPANION_ASSETS,
     validate_companion_asset_source,
@@ -74,6 +75,7 @@ from .LongCat_Video.checkpoint_contract import (
     is_int8_checkpoint_source,
     model_type_for_checkpoint_source,
 )
+from .LongCat_Video.convrot_assets import CONVROT_FILE_AUTO, convrot_dit_choices, resolve_convrot_dit
 from .LongCat_Video.debug_profile import LongCatDebugProfiler
 
 MAX_SEED = np.iinfo(np.int32).max
@@ -89,6 +91,7 @@ INFERENCE_WEIGHT_MODES = [
     OFFICIAL_INT8_SHARDED,
     OFFICIAL_V16_SHARDED,
     OFFICIAL_V16_INT8_SHARDED,
+    COMFYORG_V16_INT8_CONVROT,
 ]
 DEFAULT_SINGLE_FILE_DIT = "LongCat-Video-Avatar-1.5-int8.safetensors"
 DEFAULT_OFFICIAL_CHECKPOINTS = {
@@ -189,7 +192,14 @@ class LongCat_Video_SM_Model(io.ComfyNode):
                     options=list(COMPANION_ASSET_SOURCES),
                     default=OFFICIAL_COMPANION_ASSETS,
                     optional=True,
-                    tooltip="Comfy-Org LoRAs and Wan VAE require an official Avatar 1.6 sharded DiT.",
+                    tooltip="Comfy-Org LoRAs and Wan VAE require an Avatar 1.6 sharded or ConvRot DiT.",
+                ),
+                io.Combo.Input(
+                    "comfyorg_dit_file",
+                    options=convrot_dit_choices(folder_paths),
+                    default=CONVROT_FILE_AUTO,
+                    optional=True,
+                    tooltip="Local ConvRot safetensors file under diffusion_models. Auto matches the standard filename.",
                 ),
             ],
             outputs=[
@@ -200,14 +210,18 @@ class LongCat_Video_SM_Model(io.ComfyNode):
     def execute(
         cls, inference_weight_mode, attention_mode, auto_download_missing_weights, vae, lora,
         companion_asset_source=OFFICIAL_COMPANION_ASSETS,
+        comfyorg_dit_file=CONVROT_FILE_AUTO,
     ) -> io.NodeOutput:
         validate_companion_asset_source(inference_weight_mode, companion_asset_source)
         companions = (
             resolve_comfyorg_companions(folder_paths, vae)
             if companion_asset_source == COMFYORG_COMPANION_ASSETS else None
         )
-        diffusion_models = _resolve_single_file_model_name(inference_weight_mode)
-        dit_path=folder_paths.get_full_path("diffusion_models",diffusion_models) if diffusion_models is not None else None
+        if inference_weight_mode == COMFYORG_V16_INT8_CONVROT:
+            dit_path = resolve_convrot_dit(folder_paths, comfyorg_dit_file)
+        else:
+            diffusion_models = _resolve_single_file_model_name(inference_weight_mode)
+            dit_path = folder_paths.get_full_path("diffusion_models", diffusion_models) if diffusion_models else None
         vae_path = companions.vae if companions is not None else (
             folder_paths.get_full_path("vae", vae) if vae != "none" else None
         )
@@ -230,6 +244,19 @@ class LongCat_Video_SM_Model(io.ComfyNode):
                 model_type=model_type_for_checkpoint_source(inference_weight_mode),
                 checkpoint_source=inference_weight_mode,
                 official_checkpoint_path=official_checkpoint_path,
+                attention_mode=attention_mode,
+                companion_asset_source=companion_asset_source,
+                companion_paths=companions,
+            )
+        elif inference_weight_mode == COMFYORG_V16_INT8_CONVROT:
+            model = load_longcat_video_model(
+                dit_path,
+                vae_path,
+                None,
+                node_longcat_path,
+                use_int8=True,
+                model_type=model_type_for_checkpoint_source(inference_weight_mode),
+                checkpoint_source=inference_weight_mode,
                 attention_mode=attention_mode,
                 companion_asset_source=companion_asset_source,
                 companion_paths=companions,

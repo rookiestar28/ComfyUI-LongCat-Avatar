@@ -339,6 +339,8 @@ class LongCatVideoAvatarTransformer3DModel(
         networks = {}
         for key, path in (("dmd", dmd_path), ("opsd", opsd_path)):
             state = convert_comfyorg_lora(load_file(path, device="cpu"))
+            # Strict assign must cover every persistent adapter tensor built on meta.
+            # Without preserve_dtype, a materialized build casts BF16 matrices to FP32 and doubles their memory.
             with torch.device("meta"):
                 networks[key] = self._build_lora_network(
                     state, 1.0, COMFYORG_LORA_RANK, COMFYORG_LORA_ALPHA, preserve_dtype=True

@@ -24,12 +24,14 @@ OFFICIAL_SHARDED = "official_sharded"
 OFFICIAL_INT8_SHARDED = "official_int8_sharded"
 OFFICIAL_V16_SHARDED = "official_v16_sharded"
 OFFICIAL_V16_INT8_SHARDED = "official_v16_int8_sharded"
+COMFYORG_V16_INT8_CONVROT = "comfyorg_v16_int8_convrot_single_file"
 SUPPORTED_CHECKPOINT_SOURCES = (
     SINGLE_FILE_SAFETENSORS,
     OFFICIAL_SHARDED,
     OFFICIAL_INT8_SHARDED,
     OFFICIAL_V16_SHARDED,
     OFFICIAL_V16_INT8_SHARDED,
+    COMFYORG_V16_INT8_CONVROT,
 )
 OFFICIAL_CHECKPOINT_SOURCES = (
     OFFICIAL_SHARDED,
@@ -37,9 +39,9 @@ OFFICIAL_CHECKPOINT_SOURCES = (
     OFFICIAL_V16_SHARDED,
     OFFICIAL_V16_INT8_SHARDED,
 )
-SINGLE_FILE_CHECKPOINT_SOURCES = (SINGLE_FILE_SAFETENSORS,)
+SINGLE_FILE_CHECKPOINT_SOURCES = (SINGLE_FILE_SAFETENSORS, COMFYORG_V16_INT8_CONVROT)
 _V16_CHECKPOINT_SOURCES = (OFFICIAL_V16_SHARDED, OFFICIAL_V16_INT8_SHARDED)
-_INT8_CHECKPOINT_SOURCES = (OFFICIAL_INT8_SHARDED, OFFICIAL_V16_INT8_SHARDED)
+_INT8_CHECKPOINT_SOURCES = (OFFICIAL_INT8_SHARDED, OFFICIAL_V16_INT8_SHARDED, COMFYORG_V16_INT8_CONVROT)
 
 OFFICIAL_AVATAR_REPO_ID = AVATAR_SHARDED_PROVENANCE.repo_id
 OFFICIAL_AVATAR_REVISION = AVATAR_SHARDED_PROVENANCE.revision
@@ -81,6 +83,8 @@ def is_single_file_checkpoint_source(source_kind: str) -> bool:
 
 
 def describe_checkpoint_source_role(source_kind: str) -> str:
+    if source_kind == COMFYORG_V16_INT8_CONVROT:
+        return "comfyorg_convrot_single_file"
     if is_official_checkpoint_source(source_kind):
         return "official_sharded"
     if is_single_file_checkpoint_source(source_kind):
@@ -89,8 +93,8 @@ def describe_checkpoint_source_role(source_kind: str) -> str:
 
 
 def model_type_for_checkpoint_source(source_kind: str) -> str:
-    """Return the plugin model type a checkpoint source implies; the single-file mode stays Avatar v1.5."""
-    if source_kind in _V16_CHECKPOINT_SOURCES:
+    """Return the plugin model type implied by the checkpoint source."""
+    if source_kind in _V16_CHECKPOINT_SOURCES or source_kind == COMFYORG_V16_INT8_CONVROT:
         return AVATAR_V16
     if source_kind in SUPPORTED_CHECKPOINT_SOURCES:
         return AVATAR_V15
@@ -117,6 +121,10 @@ def require_model_type_for_source(source_kind: str, model_type: str | None) -> N
     if source_kind in _V16_CHECKPOINT_SOURCES:
         if model_type != AVATAR_V16:
             raise ValueError("Official Avatar 1.6 checkpoints are only supported for Avatar v1.6.")
+        return
+    if source_kind == COMFYORG_V16_INT8_CONVROT:
+        if model_type != AVATAR_V16:
+            raise ValueError("Comfy-Org ConvRot checkpoints require Avatar v1.6.")
         return
     if source_kind == SINGLE_FILE_SAFETENSORS:
         # The single-file mode has always ignored the model type; only the new Avatar 1.6 type is refused.
@@ -253,6 +261,10 @@ def _metadata_total_size(index_data: Mapping[str, object]) -> int | None:
 def validate_companion_asset_source(source_kind: str, companion_asset_source: str) -> None:
     if companion_asset_source not in COMPANION_ASSET_SOURCES:
         raise ValueError("Unsupported companion_asset_source. Select official or comfyorg.")
+    if source_kind == COMFYORG_V16_INT8_CONVROT:
+        if companion_asset_source != COMFYORG_COMPANION_ASSETS:
+            raise ValueError("Comfy-Org ConvRot requires the comfyorg companion asset source.")
+        return
     if companion_asset_source == COMFYORG_COMPANION_ASSETS and source_kind not in _V16_CHECKPOINT_SOURCES:
         raise ValueError("Comfy-Org companion assets require an official Avatar 1.6 sharded DiT.")
 

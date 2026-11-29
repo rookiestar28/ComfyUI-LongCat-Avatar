@@ -17,12 +17,13 @@ OLD_SPEC = E2E / "current-frontend.spec.mjs"
 
 REQUIRED_TITLES = (
     "loads the 1.6 workflow with its values and prompt payload",
-    "offers the two 1.6 model cards and writes their modes to the workflow and the prompt",
+    "offers all model cards and writes their modes to the workflow and the prompt",
     "exposes the two LoRA mix widgets with their schema bounds and sends edits to the prompt",
     "round-trips the 1.6 workflow through serialize and load",
     "reads the saved 1.5 workflow on the new schema without shifting any value",
     "selects and round-trips comfy-kitchen INT8 attention",
     "selects and round-trips the Avatar 1.6 companion asset source",
+    "selects and round-trips a nested ConvRot DiT file",
     "Crop Preview on the 1.6 workflow submits only its Core preview sink",
 )
 REQUIRED_SPEC_STRINGS = (
@@ -39,6 +40,8 @@ REQUIRED_SPEC_STRINGS = (
     "mask_frame_range",
     "comfy_kitchen_int8",
     "companion_asset_source",
+    "comfyorg_dit_file",
+    "comfyorg_v16_int8_convrot_single_file",
     "graphToPrompt",
     "loadGraphData",
     "partial_execution_targets",

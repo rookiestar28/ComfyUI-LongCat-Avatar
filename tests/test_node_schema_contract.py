@@ -107,12 +107,17 @@ class NodeSchemaContractTests(unittest.TestCase):
                 "vae",
                 "lora",
                 "companion_asset_source",
+                "comfyorg_dit_file",
             ],
         )
         companion = port_by_name(schema, "companion_asset_source")
         self.assertTrue(companion.optional)
         self.assertEqual(companion.options, ["official", "comfyorg"])
         self.assertEqual(companion.default, "official")
+        convrot_file = port_by_name(schema, "comfyorg_dit_file")
+        self.assertTrue(convrot_file.optional)
+        self.assertEqual(convrot_file.default, "auto")
+        self.assertEqual(convrot_file.options[0], "auto")
         self.assertEqual(
             port_by_name(schema, "inference_weight_mode").options,
             [
@@ -121,6 +126,7 @@ class NodeSchemaContractTests(unittest.TestCase):
                 "official_int8_sharded",
                 "official_v16_sharded",
                 "official_v16_int8_sharded",
+                "comfyorg_v16_int8_convrot_single_file",
             ],
         )
         attention_mode = port_by_name(schema, "attention_mode")

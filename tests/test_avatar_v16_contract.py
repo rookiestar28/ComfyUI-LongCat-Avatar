@@ -500,11 +500,13 @@ class Avatar16NamingTests(unittest.TestCase):
     def test_checkpoint_source_constants_are_appended(self):
         v16 = _new(checkpoint_contract, "OFFICIAL_V16_SHARDED")
         v16_int8 = _new(checkpoint_contract, "OFFICIAL_V16_INT8_SHARDED")
+        convrot = _new(checkpoint_contract, "COMFYORG_V16_INT8_CONVROT")
 
         self.assertEqual((v16, v16_int8), ("official_v16_sharded", "official_v16_int8_sharded"))
+        self.assertEqual(convrot, "comfyorg_v16_int8_convrot_single_file")
         self.assertEqual(
             checkpoint_contract.SUPPORTED_CHECKPOINT_SOURCES,
-            (SINGLE_FILE_SAFETENSORS, OFFICIAL_SHARDED, OFFICIAL_INT8_SHARDED, v16, v16_int8),
+            (SINGLE_FILE_SAFETENSORS, OFFICIAL_SHARDED, OFFICIAL_INT8_SHARDED, v16, v16_int8, convrot),
         )
         self.assertEqual(
             checkpoint_contract.OFFICIAL_CHECKPOINT_SOURCES,

@@ -183,6 +183,10 @@ function startHost(runRoot, project) {
     mkdirSync(path.join(profileRoot, directory), { recursive: true });
   }
   mkdirSync(path.join(profileRoot, "user", "default"), { recursive: true });
+  // Only the filename is needed to exercise the selector, without loading any model.
+  const localDit = path.join(profileRoot, "models", "diffusion_models", "Longcat");
+  mkdirSync(localDit, { recursive: true });
+  writeFileSync(path.join(localDit, "longcat-avatar-1.6_int8_convrot.safetensors"), "", { flag: "wx" });
   copyPlugin(pluginRoot);
 
   const stdout = openSync(path.join(profileRoot, "server.stdout.log"), "wx");
