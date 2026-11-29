@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 from dataclasses import asdict
+from pathlib import Path
+from runpy import run_path
 
 
 def range_bytes(ranges):
@@ -38,11 +40,11 @@ def _storage_range(tensor):
     return pointer, pointer + storage.nbytes()
 
 
-def _endpoints(torch, storage, offset, length):
-    return tuple(
-        torch.empty(0, dtype=torch.uint8, device="cpu").set_(storage, index, (1,), (1,))
-        for index in (offset, offset + length - 1)
-    )
+def _pin_readback():
+    # The paired baseline imports the runtime from its detached checkout.
+    # Load the evidence helper from beside the harness without changing that import.
+    path = Path(__file__).resolve().parents[1] / "LongCat_Video" / "streaming_host_pins.py"
+    return run_path(str(path))["pin_span_endpoints"]
 
 
 class HostEvidence:
@@ -51,34 +53,29 @@ class HostEvidence:
 
         self.torch = torch
         self.process = psutil.Process()
-        self.sources = [source for source in sources if source.numel()]
-        self.endpoints = {}
-        for source in self.sources:
-            span = _storage_range(source)
-            if span in self.endpoints:
-                continue
-            storage = source.untyped_storage()
-            self.endpoints[span] = _endpoints(torch, storage, 0, storage.nbytes())
+        self.pin_span = _pin_readback()
+        self.source_storages = {
+            _storage_range(source): source.untyped_storage() for source in sources if source.numel()
+        }
+        self.peak_registrations = {}
         self.samples = {}
         self.initial = None
 
     def observe(self, phase, streamer=None):
-        endpoint_states = {
-            span: (first.is_pinned(), last.is_pinned()) for span, (first, last) in self.endpoints.items()
+        states = {
+            span: self.pin_span(storage, 0, span[1] - span[0]) for span, storage in self.source_storages.items()
         }
-        states = (tuple(source.is_pinned() for source in self.sources), endpoint_states)
-        pinned_ranges = [span for span, endpoints in endpoint_states.items() if all(endpoints)]
+        pinned_ranges = [span for span, endpoints in states.items() if all(endpoints)]
         registrations = streamer.registrations.values() if streamer is not None else ()
-        confirmed = [
-            (entry.pointer, entry.pointer + entry.size)
-            for entry in registrations
-            if all(
-                endpoint.is_pinned()
-                for endpoint in _endpoints(
-                    self.torch, entry.storage, entry.pointer - entry.storage.data_ptr(), entry.size,
-                )
+        owned = {
+            (entry.pointer, entry.pointer + entry.size): (
+                entry.storage, entry.pointer - entry.storage.data_ptr(), entry.size,
             )
-        ]
+            for entry in registrations
+        }
+        confirmed = [span for span, region in owned.items() if all(self.pin_span(*region))]
+        if phase == "peak":
+            self.peak_registrations = owned
         get_stats = getattr(self.torch.cuda.memory, "host_memory_stats", None)
         stats = get_stats() if callable(get_stats) else {}
         self.samples[phase] = {
@@ -93,7 +90,9 @@ class HostEvidence:
         if phase == "before":
             self.initial = states
         if phase == "after":
-            self.samples[phase]["restored_source_pin_state"] = states == self.initial
+            self.samples[phase]["restored_source_pin_state"] = states == self.initial and not any(
+                any(self.pin_span(*region)) for region in self.peak_registrations.values()
+            )
         return self.samples[phase]
 
     def passes(self, budget):
@@ -106,7 +105,7 @@ class HostEvidence:
         )
 
     def same_source_ranges(self, sources):
-        return set(self.endpoints) == {_storage_range(source) for source in sources if source.numel()}
+        return set(self.source_storages) == {_storage_range(source) for source in sources if source.numel()}
 
 
 def coverage(streamer):

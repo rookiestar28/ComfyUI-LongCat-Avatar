@@ -18,6 +18,7 @@ from torch import nn
 
 from .performance_contract import effective_prefetch_count, streamed_lora_modules
 from .streaming_host_mappings import ShardMapping, WindowsHostMemory, windows_host_memory
+from .streaming_host_pins import pin_span_endpoints
 
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,7 @@ def _storage_bytes(storage: torch.UntypedStorage, offset: int, size: int) -> tor
 
 
 def _range_is_pinned(storage: torch.UntypedStorage, offset: int, size: int) -> bool:
-    return _storage_bytes(storage, offset, 1).is_pinned() and _storage_bytes(storage, offset + size - 1, 1).is_pinned()
+    return all(pin_span_endpoints(storage, offset, size))
 
 
 def _retained_mappings(tensor: torch.Tensor, memory: WindowsHostMemory) -> set[int]:
@@ -344,8 +345,7 @@ class BlockStreamer:
         page_end = _round_up_to_page(pointer + size)
         with _PIN_LOCK:
             try:
-                start_pinned = _storage_bytes(storage, offset, 1).is_pinned()
-                end_pinned = _storage_bytes(storage, offset + size - 1, 1).is_pinned()
+                start_pinned, end_pinned = pin_span_endpoints(storage, offset, size)
             except (RuntimeError, OSError):
                 return "fallback_pin_verification"
             existing = _REGISTRATIONS.get(pointer)

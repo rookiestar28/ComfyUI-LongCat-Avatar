@@ -149,7 +149,7 @@ class CpuTransfers:
         stack.enter_context(patch.dict("os.environ", {"LONGCAT_STREAMING_ASYNC": "1"}))
 
     def is_pinned(self, tensor):
-        pointer = tensor.data_ptr()
+        pointer = tensor.untyped_storage().data_ptr()
         return any(
             start <= pointer < start + size
             for registered in (self.pinned_allocations, self.external_pins)
@@ -520,6 +520,34 @@ class LayerStreamingReproductionTests(unittest.TestCase):
         self.assertEqual(self.dit.blocks[0].view.data_ptr(), view_pointer)
         evidence.observe("after", streamer)
         self.assertTrue(evidence.passes(streamer.budget))
+
+    def test_pin_readback_distinguishes_offset_view_and_rebased_storage(self):
+        raw = torch.empty(16, dtype=torch.uint8)
+        view = raw[4:6]
+        backing = raw.untyped_storage()
+        rebased = torch.empty(0, dtype=torch.uint8).set_(backing[4:6], 0, (2,), (1,))
+        interior = view.data_ptr()
+        self.assertEqual(interior, rebased.untyped_storage().data_ptr())
+        self.assertNotEqual(view.untyped_storage().data_ptr(), interior)
+        self.enterContext(patch.object(torch.cuda.memory, "host_memory_stats", return_value={}))
+        evidence = HostEvidence(torch, [rebased])
+        evidence.observe("before")
+        streamer = BlockStreamer(self.dit, "blocks", torch.device("cuda"), 1)
+        self.addCleanup(streamer.close)
+
+        # An aligned interior is owned by the padded storage but has a distinct CUDA address.
+        self.assertEqual(streamer._register(backing, 4, 4, self.transfers, arena=True), "registered")
+        self.assertFalse(view.is_pinned())
+        self.assertTrue(rebased.is_pinned())
+        self.assertEqual(evidence.observe("peak", streamer)["confirmed_owned_bytes"], 4)
+        self.assertEqual(evidence.samples["peak"]["cuda_pinned_source_bytes"], 2)
+        streamer.close()
+        self.assertEqual(self.transfers.unregistration_calls, [interior])
+        self.assertFalse(rebased.is_pinned())
+        self.transfers.external_pins[interior + 3] = 1
+        self.assertFalse(evidence.observe("after", streamer)["restored_source_pin_state"])
+        del self.transfers.external_pins[interior + 3]
+        self.assertTrue(evidence.observe("after", streamer)["restored_source_pin_state"])
 
     def test_failed_registration_verification_rolls_back(self):
         with (
