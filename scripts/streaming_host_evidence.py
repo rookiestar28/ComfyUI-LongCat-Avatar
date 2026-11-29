@@ -1,11 +1,7 @@
 """Host-memory readback shared by standalone DiT streaming checks."""
 
 from collections import defaultdict
-
-
-def _range(tensor):
-    start = tensor.data_ptr()
-    return start, start + tensor.numel() * tensor.element_size()
+from dataclasses import asdict
 
 
 def range_bytes(ranges):
@@ -25,10 +21,28 @@ def block_sources(model):
     ]
 
 
+def streamer_sources(streamer):
+    return [entry.source for group in streamer.host for entry in group if entry.source.numel()]
+
+
+def conversion_readback(streamer):
+    if streamer is None:
+        return None
+    conversion = streamer.host_conversion
+    return {**asdict(conversion), "within_bound": conversion.within_bound}
+
+
 def _storage_range(tensor):
     storage = tensor.untyped_storage()
     pointer = storage.data_ptr()
     return pointer, pointer + storage.nbytes()
+
+
+def _endpoints(torch, storage, offset, length):
+    return tuple(
+        torch.empty(0, dtype=torch.uint8, device="cpu").set_(storage, index, (1,), (1,))
+        for index in (offset, offset + length - 1)
+    )
 
 
 class HostEvidence:
@@ -41,13 +55,10 @@ class HostEvidence:
         self.endpoints = {}
         for source in self.sources:
             span = _storage_range(source)
-            if span in self.endpoints or not source.is_contiguous():
+            if span in self.endpoints:
                 continue
             storage = source.untyped_storage()
-            self.endpoints[span] = tuple(
-                torch.empty(0, dtype=torch.uint8, device="cpu").set_(storage, offset, (1,), (1,))
-                for offset in (0, storage.nbytes() - 1)
-            )
+            self.endpoints[span] = _endpoints(torch, storage, 0, storage.nbytes())
         self.samples = {}
         self.initial = None
 
@@ -57,9 +68,17 @@ class HostEvidence:
         }
         states = (tuple(source.is_pinned() for source in self.sources), endpoint_states)
         pinned_ranges = [span for span, endpoints in endpoint_states.items() if all(endpoints)]
-        confirmed = set(pinned_ranges)
         registrations = streamer.registrations.values() if streamer is not None else ()
-        owned = {(entry.pointer, entry.pointer + entry.size) for entry in registrations}
+        confirmed = [
+            (entry.pointer, entry.pointer + entry.size)
+            for entry in registrations
+            if all(
+                endpoint.is_pinned()
+                for endpoint in _endpoints(
+                    self.torch, entry.storage, entry.pointer - entry.storage.data_ptr(), entry.size,
+                )
+            )
+        ]
         get_stats = getattr(self.torch.cuda.memory, "host_memory_stats", None)
         stats = get_stats() if callable(get_stats) else {}
         self.samples[phase] = {
@@ -67,7 +86,7 @@ class HostEvidence:
             "cuda_pinned_source_bytes": range_bytes(pinned_ranges),
             "owned_registered_bytes": streamer.pinned_bytes if streamer is not None else 0,
             "owned_page_bytes": streamer.pinned_page_bytes if streamer is not None else 0,
-            "confirmed_owned_bytes": range_bytes(owned.intersection(confirmed)),
+            "confirmed_owned_bytes": range_bytes(confirmed),
             "allocator_reserved_bytes": stats.get("reserved_bytes.current"),
             "allocator_allocated_bytes": stats.get("allocated_bytes.current"),
         }
@@ -86,13 +105,20 @@ class HostEvidence:
             and after["restored_source_pin_state"]
         )
 
+    def same_source_ranges(self, sources):
+        return set(self.endpoints) == {_storage_range(source) for source in sources if source.numel()}
+
 
 def coverage(streamer):
     ranges = defaultdict(set)
+    owned = {"direct": set(), "arena": set()}
     for group in streamer.host:
         for entry in group:
             if entry.source.numel():
-                ranges[entry.pin_state].add(_range(entry.source))
+                span = _storage_range(entry.source)
+                ranges[entry.pin_state].add(span)
+                if entry.pin_state == "registered":
+                    owned["arena" if entry.arena is not None else "direct"].add(span)
     return {
         "total_block_bytes": range_bytes(span for spans in ranges.values() for span in spans),
         "eligible_bytes": range_bytes(
@@ -107,6 +133,9 @@ def coverage(streamer):
         "ineligible_bytes": range_bytes(
             span for state, spans in ranges.items() if state.startswith("ineligible_") for span in spans
         ),
+        "registered_by_path": {
+            path: {"bytes": range_bytes(spans), "ranges": len(spans)} for path, spans in owned.items()
+        },
         "by_reason": {
             reason: {"bytes": range_bytes(spans), "ranges": len(spans)} for reason, spans in sorted(ranges.items())
         },

@@ -138,15 +138,20 @@ def run_worker(args):
         sample = torch.randn(args.batch_size, args.tokens, args.hidden_size, dtype=torch.bfloat16).to(device)
         torch.cuda.synchronize(device)
         torch.cuda.reset_peak_memory_stats(device)
-        evidence = host_evidence.HostEvidence(torch, host_evidence.block_sources(model))
-        evidence.observe("before")
         registration_ms = 0.0
+        evidence = None
+        if not hasattr(streaming, "BlockStreamer"):
+            evidence = host_evidence.HostEvidence(torch, host_evidence.block_sources(model))
+            evidence.observe("before")
         start = time.perf_counter()
         with streaming._streaming_model(model, ["blocks"], device, args.depth) as streamed:
             torch.cuda.synchronize(device)
             setup_ms = (time.perf_counter() - start) * 1000
             streamer = getattr(model, "_longcat_block_streamer", None)
             if streamer is not None:
+                streamer.prepare_host_layout()
+                evidence = host_evidence.HostEvidence(torch, host_evidence.streamer_sources(streamer))
+                evidence.observe("before")
                 start = time.perf_counter()
                 streamer.prepare_host_store()
                 registration_ms = (time.perf_counter() - start) * 1000
@@ -189,8 +194,11 @@ def run_worker(args):
             "median_ms": statistics.median(samples),
             "peak_vram_bytes": torch.cuda.max_memory_allocated(device),
             "peak_plugin_registered_bytes": evidence.samples["peak"]["confirmed_owned_bytes"],
+            "host_conversion": host_evidence.conversion_readback(streamer),
             "host_memory": evidence.samples,
-            "registration_pass": pin_budget is not None and evidence.passes(pin_budget),
+            "registration_pass": pin_budget is not None
+            and evidence.passes(pin_budget)
+            and streamer.host_conversion.within_bound,
             "physical_ram_source": "psutil.virtual_memory().total",
             "physical_ram_bytes": physical_ram,
             "pin_budget_fraction": fraction,

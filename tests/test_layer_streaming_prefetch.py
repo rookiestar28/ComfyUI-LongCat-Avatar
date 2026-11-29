@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import weakref
 
 try:
     import torch
@@ -13,14 +14,14 @@ except ModuleNotFoundError as exc:
         raise
     raise unittest.SkipTest("DiT streaming tests require the PyTorch test tier") from exc
 
-from LongCat_Video.layer_streaming import BlockStreamer, _streaming_model
+from LongCat_Video.layer_streaming import BlockStreamer, HostStorePreparationError, _HostTensor, _streaming_model
 from LongCat_Video.lora_mix_contract import restore_lora_mix_baseline
 from LongCat_Video.memory_lifecycle import estimate_longcat_memory
 from LongCat_Video.longcat_video.modules.avatar.longcat_video_dit_avatar import LongCatVideoAvatarTransformer3DModel
 from LongCat_Video.longcat_video.modules.lora_utils import LoRAModule, LoRANetwork
 from LongCat_Video.longcat_video.pipeline_longcat_video_avatar import LongCatVideoAvatarPipeline
 from LongCat_Video.performance_contract import apply_runtime_plan, build_runtime_plan, cleanup_runtime_plan
-from scripts.streaming_host_evidence import HostEvidence, block_sources, coverage
+from scripts.streaming_host_evidence import HostEvidence, block_sources, coverage, streamer_sources
 
 
 def add_switchable_loras(dit, targets):
@@ -387,23 +388,158 @@ class LayerStreamingReproductionTests(unittest.TestCase):
         streamer.close()
         self.assertEqual(streamer.pinned_bytes, 0)
 
-    def test_distinct_ranges_on_the_same_page_are_not_registered_twice(self):
-        # Different storage objects over adjacent slices of one CPU buffer.
-        raw = bytearray(128)
-        for index in range(2):
-            view = memoryview(raw)[index * 16:(index + 1) * 16]
-            self.dit.blocks[index].weight = nn.Parameter(torch.frombuffer(view, dtype=torch.float32).view(2, 2))
-        page_size = 1 << 48
+    def overlapping_sources(self):
+        page = 4096
+        self.enterContext(patch("LongCat_Video.layer_streaming.PAGESIZE", page))
+        for block in self.dit.blocks:
+            backing = torch.empty(3 * page, dtype=torch.uint8).untyped_storage()
+            start = page + (-backing.data_ptr()) % page
+            weight = torch.empty(0, dtype=torch.float32).set_(backing[start : start + 16], 0, (2, 2), (2, 1))
+            block.weight = nn.Parameter(weight.fill_(1))
+        raw = torch.arange(5 * page, dtype=torch.int32).to(torch.uint8)
+        backing = raw.untyped_storage()
+        start = (-backing.data_ptr()) % page
+        growing = backing[start : start + page + 16]
+        small = backing[start + page + 16 : start + page + 32]
+        large = torch.empty(0, dtype=torch.int8).set_(growing, 1, (page // 2,), (2,))
+        weight = torch.empty(0, dtype=torch.float32).set_(small, 0, (2, 2), (2, 1))
+        self.dit.blocks[0].register_buffer("packed_int8", large)
+        self.dit.blocks[1].weight = nn.Parameter(weight)
+        self.dit.blocks[3].register_buffer("packed_alias", large[1:5])
+        return page, large, self.dit.blocks[1].weight, self.dit.blocks[3].packed_alias
+
+    def test_shared_boundary_pages_use_persistent_disjoint_arenas(self):
+        page, *tensors = self.overlapping_sources()
+        self.enterContext(patch.object(torch.cuda.memory, "host_memory_stats", return_value={}))
+        before = [tensor.clone() for tensor in tensors]
+        original = [tensor.data_ptr() for tensor in tensors]
+        layout = [(tensor.dtype, tensor.shape, tensor.stride(), tensor.storage_offset()) for tensor in tensors]
+        first_pointers = None
+        for generation in range(2):
+            with _streaming_model(self.dit, "blocks", torch.device("cuda"), 1):
+                streamer = self.dit._longcat_block_streamer
+                streamer.prepare_host_layout()
+                evidence = HostEvidence(torch, streamer_sources(streamer))
+                evidence.observe("before")
+                streamer.prepare_host_store()
+                pointers = [tensor.data_ptr() for tensor in tensors]
+                self.assertNotEqual(pointers, original)
+                if first_pointers is None:
+                    first_pointers = pointers
+                self.assertEqual(pointers, first_pointers)
+                self.assertEqual(tensors[0].untyped_storage().data_ptr(), tensors[2].untyped_storage().data_ptr())
+                self.assertEqual(
+                    [(tensor.dtype, tensor.shape, tensor.stride(), tensor.storage_offset()) for tensor in tensors],
+                    layout,
+                )
+                self.assertTrue(all(torch.equal(tensor, old) for tensor, old in zip(tensors, before, strict=True)))
+                self.assertTrue(all(tensor.is_pinned() for tensor in tensors))
+                self.assertEqual(streamer.host_conversion.largest_arena_bytes, 4 * page if generation == 0 else 0)
+                arena_regs = [reg for reg in streamer.registrations.values() if reg.arena]
+                self.assertEqual(sorted(reg.size for reg in arena_regs), [page, 2 * page])
+                self.assertEqual(coverage(streamer)["registered_by_path"]["arena"], {"bytes": page + 32, "ranges": 2})
+                for reg in arena_regs:
+                    self.assertEqual(reg.pointer % page, 0)
+                    self.assertGreater(reg.pointer, reg.storage.data_ptr())
+                    self.assertLess(reg.pointer + reg.size, reg.storage.data_ptr() + reg.storage.nbytes())
+                spans = sorted((reg.page_start, reg.page_end) for reg in streamer.registrations.values())
+                self.assertTrue(all(end <= start for (_, end), (start, _) in zip(spans, spans[1:], strict=False)))
+                evidence.observe("peak", streamer)
+            self.assertEqual(streamer.pinned_bytes, 0)
+            self.assertFalse(any(tensor.is_pinned() for tensor in tensors))
+            self.assertEqual([tensor.data_ptr() for tensor in tensors], first_pointers)
+            evidence.observe("after", streamer)
+            self.assertTrue(evidence.passes(streamer.budget))
+            self.assertTrue(evidence.same_source_ranges(block_sources(self.dit)))
+
+    def test_arena_rebind_failure_restores_entire_block_transaction(self):
+        _, large, weight, alias = self.overlapping_sources()
+        pointers = [tensor.data_ptr() for tensor in (large, weight, alias)]
+        original_rebind = _HostTensor.rebind
+
+        def fail_on_alias(entry, view):
+            if entry.tensor is alias:
+                self.assertNotEqual(large.data_ptr(), pointers[0], "the first alias was already rebound")
+                raise RuntimeError("test rebind failure")
+            original_rebind(entry, view)
+
+        with _streaming_model(self.dit, "blocks", torch.device("cuda"), 1):
+            streamer = self.dit._longcat_block_streamer
+            with patch.object(_HostTensor, "rebind", fail_on_alias):
+                with self.assertRaisesRegex(RuntimeError, "test rebind failure"):
+                    streamer.prepare_host_store()
+            self.assertEqual([tensor.data_ptr() for tensor in (large, weight, alias)], pointers)
+        self.assertFalse(self.transfers.registration_calls)
+        self.assertFalse(self.dit._longcat_host_arenas)
+
+    def test_failed_arena_registration_keeps_both_switchable_loras_pageable(self):
+        page, large, _, alias = self.overlapping_sources()
+        add_switchable_loras(self.dit, [(0, "linear", self.dit.blocks[0])])
+        raw = torch.empty(3 * page, dtype=torch.uint8).untyped_storage()
+        start = page + (-raw.data_ptr()) % page
+        lora_weights = []
+        for index, network in enumerate(self.dit.lora_dict.values()):
+            lora = network.loras[0]
+            isolated = torch.empty(3 * page, dtype=torch.uint8).untyped_storage()
+            aligned = page + (-isolated.data_ptr()) % page
+            up = torch.empty(0, dtype=torch.float32).set_(isolated[aligned : aligned + 32], 0, (2, 4), (4, 1))
+            lora.lora_up.weight = nn.Parameter(up.fill_(1))
+            offset = start + 32 * index
+            weight = torch.empty(0, dtype=torch.float32).set_(raw[offset : offset + 32], 0, (4, 2), (2, 1))
+            parameter = nn.Parameter(weight.fill_(index + 1))
+            lora.lora_down.weight = parameter
+            lora_weights.append(parameter)
+        original_register = self.transfers.cudaHostRegister
+
+        def refuse_block_arena(pointer, size, flags):
+            return 2 if size == 4 * page else original_register(pointer, size, flags)
+
+        original_pointers = [weight.data_ptr() for weight in lora_weights]
         with (
-            patch("LongCat_Video.layer_streaming.PAGESIZE", page_size),
-            patch("LongCat_Video.layer_streaming._pin_budget", return_value=page_size),
+            patch.object(self.transfers, "cudaHostRegister", side_effect=refuse_block_arena),
             _streaming_model(self.dit, "blocks", torch.device("cuda"), 1),
         ):
             streamer = self.dit._longcat_block_streamer
             streamer.prepare_host_store()
-            self.assertEqual(streamer.host[0][0].pin_state, "registered")
-            self.assertEqual(streamer.host[1][0].pin_state, "ineligible_overlap")
-            self.assertEqual(streamer.pinned_page_bytes, page_size)
+            lora_pointers = [weight.data_ptr() for weight in lora_weights]
+            self.assertNotEqual(lora_pointers, original_pointers)
+            self.assertFalse(any(weight.is_pinned() for weight in (*lora_weights, large, alias)))
+            self.assertEqual(coverage(streamer)["by_reason"]["fallback_registration_cuda_2"]["bytes"], page + 80)
+        self.assertEqual([weight.data_ptr() for weight in lora_weights], lora_pointers)
+
+    def test_retained_backing_stops_before_the_next_arena_allocation(self):
+        page, large, weight, _ = self.overlapping_sources()
+        old = weakref.ref(large.untyped_storage())
+        original_second_pointer = weight.data_ptr()
+        before = 128 * 1024 * 1024
+        rss = before
+        original_pack = BlockStreamer._pack_arena
+
+        def retain_first_allocation(streamer, sources, size, sample_rss):
+            nonlocal rss
+            regions = original_pack(streamer, sources, size, sample_rss)
+            self.assertIsNone(old(), "committed storage references must be dropped before the next block")
+            rss = before + 64 * 1024 * 1024 + 2 * page
+            return regions
+
+        with (
+            patch("psutil.Process") as process,
+            patch.object(BlockStreamer, "_pack_arena", autospec=True, side_effect=retain_first_allocation) as pack,
+            _streaming_model(self.dit, "blocks", torch.device("cuda"), 1),
+        ):
+            process.return_value.memory_info.side_effect = lambda: SimpleNamespace(rss=rss)
+            streamer = self.dit._longcat_block_streamer
+            with self.assertRaisesRegex(HostStorePreparationError, "retained host backing"):
+                streamer.prepare_host_store()
+            metrics = streamer.host_conversion
+            self.assertEqual(metrics.rss_before_bytes, before)
+            self.assertEqual(metrics.rss_peak_bytes, rss)
+            self.assertEqual(metrics.largest_arena_bytes, 4 * page)
+            self.assertTrue(metrics.within_bound)
+            self.assertEqual(metrics.arena_count, 1)
+            pack.assert_called_once()
+            self.assertEqual(weight.data_ptr(), original_second_pointer)
+        self.assertFalse(self.transfers.registration_calls)
 
     def test_page_budget_can_refuse_an_otherwise_eligible_range(self):
         with (

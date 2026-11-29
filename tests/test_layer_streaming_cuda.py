@@ -16,7 +16,7 @@ from LongCat_Video.layer_streaming import STREAMING_PINNED_RAM_FRACTION, _stream
 from LongCat_Video.longcat_video.modules.quantization import QuantizedLinear
 from LongCat_Video.memory_lifecycle import estimate_longcat_memory
 from scripts.measure_layer_streaming import build_synthetic_dit
-from scripts.streaming_host_evidence import HostEvidence, block_sources
+from scripts.streaming_host_evidence import HostEvidence, conversion_readback, streamer_sources
 from tests.test_layer_streaming_prefetch import add_switchable_loras
 
 
@@ -103,17 +103,13 @@ class LayerStreamingCudaTests(unittest.TestCase):
                 depth = DEPTHS[group % len(DEPTHS)]
                 weight_bound = estimate_longcat_memory(model, depth).total_owned_bytes
                 with self.subTest(weight_format=weight_format, group=group, depth=depth):
-                    sources = block_sources(dit)
-                    for network in dit.lora_dict.values():
-                        for lora in network.loras:
-                            sources.extend(weight.detach() for weight in lora.lora_down.parameters())
-                            sources.extend(weight.detach() for weight in lora.lora_up.parameters())
-                    evidence = HostEvidence(torch, sources)
-                    evidence.observe("before")
                     idle = torch.cuda.memory_allocated(self.device)
                     torch.cuda.reset_peak_memory_stats(self.device)
                     with _streaming_model(dit, "blocks", self.device, depth):
                         streamer = dit._longcat_block_streamer
+                        streamer.prepare_host_layout()
+                        evidence = HostEvidence(torch, streamer_sources(streamer))
+                        evidence.observe("before")
                         original_load = streamer._load
                         live_max = 0
 
@@ -146,8 +142,10 @@ class LayerStreamingCudaTests(unittest.TestCase):
                         f"allowance_bytes={VRAM_ALLOWANCE} max_live_blocks={live_max} pinned_bytes={pin_peak} "
                         f"physical_ram_bytes={self.physical_ram} pin_budget_bytes={streamer.budget} "
                         f"pin_budget_fraction={STREAMING_PINNED_RAM_FRACTION} "
+                        f"host_conversion={conversion_readback(streamer)} "
                         f"checksums={expected_checksums} host_memory={evidence.samples}",
                         flush=True,
                     )
                     self.assertTrue(evidence.passes(streamer.budget), evidence.samples)
+                    self.assertTrue(streamer.host_conversion.within_bound, conversion_readback(streamer))
             del dit, step, inputs, model

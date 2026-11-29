@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from collections import deque
-from collections.abc import Iterator
+from collections import defaultdict, deque
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 import logging
 from mmap import PAGESIZE
 import os
+import sys
 from threading import Lock
+from time import perf_counter
 from typing import Any
 
 import torch
@@ -22,6 +24,7 @@ logger = logging.getLogger(__name__)
 STREAMING_PINNED_RAM_FRACTION = 0.40
 _PIN_LOCK = Lock()
 _REGISTRATIONS: dict[int, _Registration] = {}
+_CONVERSION_RSS_ALLOWANCE = 64 * 1024 * 1024
 
 
 def _resolve_blocks(model: nn.Module, layers_attr: str | list[str]) -> list[nn.Module]:
@@ -54,6 +57,90 @@ def _pin_budget() -> int:
         return 0
 
 
+def _round_up_to_page(value: int) -> int:
+    return (value + PAGESIZE - 1) // PAGESIZE * PAGESIZE
+
+
+def _storage_key(tensor: torch.Tensor) -> tuple[int, int]:
+    storage = tensor.untyped_storage()
+    return storage.data_ptr(), storage.nbytes()
+
+
+def _storage_bytes(storage: torch.UntypedStorage, offset: int, size: int) -> torch.Tensor:
+    return torch.empty(0, dtype=torch.uint8, device="cpu").set_(storage, offset, (size,), (1,))
+
+
+def _range_is_pinned(storage: torch.UntypedStorage, offset: int, size: int) -> bool:
+    return _storage_bytes(storage, offset, 1).is_pinned() and _storage_bytes(storage, offset + size - 1, 1).is_pinned()
+
+
+def _mapped_allocation_query() -> Callable[[int], int | None]:
+    if sys.platform != "win32":
+        return lambda pointer: None
+
+    import ctypes
+    from ctypes import wintypes
+
+    class MemoryBasicInformation(ctypes.Structure):
+        _fields_ = [
+            ("base_address", ctypes.c_void_p),
+            ("allocation_base", ctypes.c_void_p),
+            ("allocation_protect", wintypes.DWORD),
+            ("partition_id", wintypes.WORD),
+            ("region_size", ctypes.c_size_t),
+            ("state", wintypes.DWORD),
+            ("protect", wintypes.DWORD),
+            ("type", wintypes.DWORD),
+        ]
+
+    if ctypes.sizeof(ctypes.c_void_p) != 8:
+        return lambda pointer: None
+    query = ctypes.WinDLL("kernel32", use_last_error=True).VirtualQuery
+    query.argtypes = (ctypes.c_void_p, ctypes.POINTER(MemoryBasicInformation), ctypes.c_size_t)
+    query.restype = ctypes.c_size_t
+    info = MemoryBasicInformation()
+    info_size = ctypes.sizeof(info)
+
+    def mapped_base(pointer: int) -> int | None:
+        if query(pointer, ctypes.byref(info), info_size) == info_size and info.type == 0x40000:  # MEM_MAPPED
+            return info.allocation_base
+        return None
+
+    return mapped_base
+
+
+@dataclass(frozen=True)
+class _Arena:
+    storage: torch.UntypedStorage
+    offset: int
+    size: int
+
+
+@dataclass
+class _HostConversion:
+    rss_before_bytes: int | None = None
+    rss_peak_bytes: int | None = None
+    largest_arena_bytes: int = 0
+    arena_count: int = 0
+    seconds: float = 0.0
+    file_backed_bytes: int = 0
+    shared_storage_bytes: int = 0
+    mapped_storage_bytes: int = 0
+    shared_mapping_bytes: int = 0
+
+    @property
+    def within_bound(self) -> bool:
+        return (
+            self.rss_before_bytes is not None
+            and self.rss_peak_bytes is not None
+            and self.rss_peak_bytes <= self.rss_before_bytes + self.largest_arena_bytes + _CONVERSION_RSS_ALLOWANCE
+        )
+
+
+class HostStorePreparationError(RuntimeError):
+    """Host sources could not be converted within the required layout or RSS bound."""
+
+
 @dataclass
 class _Registration:
     storage: torch.UntypedStorage
@@ -63,6 +150,7 @@ class _Registration:
     page_end: int
     device: torch.device
     api: Any
+    arena: bool
     users: int = 1
     verified: bool = False
 
@@ -76,6 +164,11 @@ class _HostTensor:
     tensor: torch.Tensor
     source: torch.Tensor
     pin_state: str = "unprepared"
+    arena: _Arena | None = None
+
+    def rebind(self, source: torch.Tensor) -> None:
+        self.tensor.data = source
+        self.source = source
 
 
 @dataclass
@@ -100,7 +193,9 @@ class BlockStreamer:
         self.warned = False
         self.closed = False
         self.started = False
+        self.host_layout_prepared = False
         self.host_prepared = False
+        self.host_conversion = _HostConversion()
         self.executing: int | None = None
         self.hooks: list[Any] = []
         self.host: list[list[_HostTensor]] = []
@@ -111,6 +206,8 @@ class BlockStreamer:
         self.tensor_indices: list[dict[int, int]] = []
         self.registrations: dict[int, _Registration] = {}
         self.budget = 0
+        self.host_api: Any = None
+        self.host_fallback = "fallback_async_unavailable"
 
         if self.depth != prefetch_count:
             logger.info("block_num=%s effective prefetch=%s (%s blocks)", prefetch_count, self.depth, len(self.blocks))
@@ -199,23 +296,21 @@ class BlockStreamer:
             reg.users -= 1
         del self.registrations[reg.pointer]
 
-    def _register(self, source: torch.Tensor, api: Any) -> str:
-        if not source.is_contiguous() or not source.numel():
-            return "ineligible_layout"
-        storage = source.untyped_storage()
-        pointer, size = storage.data_ptr(), storage.nbytes()
+    def _register(self, storage: torch.UntypedStorage, offset: int, size: int, api: Any, *, arena: bool) -> str:
+        pointer = storage.data_ptr() + offset
         if not pointer or not size:
             return "ineligible_layout"
         page_start = pointer // PAGESIZE * PAGESIZE
-        page_end = (pointer + size + PAGESIZE - 1) // PAGESIZE * PAGESIZE
+        page_end = _round_up_to_page(pointer + size)
         with _PIN_LOCK:
             try:
-                already_pinned = source.is_pinned()
+                start_pinned = _storage_bytes(storage, offset, 1).is_pinned()
+                end_pinned = _storage_bytes(storage, offset + size - 1, 1).is_pinned()
             except (RuntimeError, OSError):
                 return "fallback_pin_verification"
             existing = _REGISTRATIONS.get(pointer)
             if existing is not None and existing.size == size and existing.verified:
-                if not already_pinned:
+                if not (start_pinned and end_pinned):
                     return "fallback_pin_verification"
                 if pointer not in self.registrations:
                     existing.users += 1
@@ -223,15 +318,9 @@ class BlockStreamer:
                 return "registered"
             if any(page_start < reg.page_end and reg.page_start < page_end for reg in _REGISTRATIONS.values()):
                 return "ineligible_overlap"
-            if already_pinned:
-                # Only borrow a whole range whose original storage endpoints
-                # are both CUDA-pinned. It never enters the ownership registry.
-                end = torch.empty(0, dtype=torch.uint8, device="cpu").set_(storage, size - 1, (1,), (1,))
-                start = end if size == 1 else torch.empty(0, dtype=torch.uint8, device="cpu").set_(storage, 0, (1,), (1,))
-                try:
-                    return "external" if start.is_pinned() and end.is_pinned() else "ineligible_overlap"
-                except (RuntimeError, OSError):
-                    return "fallback_pin_verification"
+            if start_pinned or end_pinned:
+                # Borrow only a fully pinned direct span and leave external ownership alone.
+                return "external" if start_pinned and end_pinned and not arena else "ineligible_overlap"
             if (
                 size + sum(reg.size for reg in _REGISTRATIONS.values()) > self.budget
                 or page_end - page_start + sum(reg.page_bytes for reg in _REGISTRATIONS.values()) > self.budget
@@ -243,10 +332,10 @@ class BlockStreamer:
                 return "fallback_registration"
             if result != 0:
                 return f"fallback_registration_cuda_{result}"
-            registration = _Registration(storage, pointer, size, page_start, page_end, self.device, api)
+            registration = _Registration(storage, pointer, size, page_start, page_end, self.device, api, arena)
             _REGISTRATIONS[pointer] = self.registrations[pointer] = registration
             try:
-                registration.verified = source.is_pinned()
+                registration.verified = _range_is_pinned(storage, offset, size)
             except (RuntimeError, OSError):
                 registration.verified = False
             if not registration.verified:
@@ -254,27 +343,193 @@ class BlockStreamer:
                 return "fallback_pin_verification"
             return "registered"
 
-    def prepare_host_store(self) -> None:
-        """Register the original block storage without copying weights or running a block."""
-        if self.host_prepared:
+    def _overlapping_sources(self, layout: dict[tuple[int, int], _Arena]) -> dict[int, list[list[_HostTensor]]]:
+        sources: dict[tuple[int, int], list[_HostTensor]] = {}
+        first_blocks: dict[tuple[int, int], int] = {}
+        for index, group in enumerate(self.host):
+            for entry in group:
+                if entry.source.layout != torch.strided or not entry.source.numel():
+                    continue
+                key = _storage_key(entry.source)
+                entry.arena = layout.get(key)
+                if entry.arena is None:
+                    first_blocks.setdefault(key, index)
+                    sources.setdefault(key, []).append(entry)
+
+        # Safetensors views can share a Windows mapping even when neither PyTorch storage flag identifies it.
+        mapped_base = _mapped_allocation_query()
+        mapped_ranges: dict[int, list[int]] = defaultdict(list)
+        for (pointer, size), entries in sources.items():
+            storage = entries[0].source.untyped_storage()
+            if storage.filename is not None:
+                self.host_conversion.file_backed_bytes += size
+            if storage.is_shared():
+                self.host_conversion.shared_storage_bytes += size
+            base = mapped_base(pointer)
+            if base is not None:
+                mapped_ranges[base].append(size)
+        self.host_conversion.mapped_storage_bytes = sum(sum(sizes) for sizes in mapped_ranges.values())
+        self.host_conversion.shared_mapping_bytes = sum(sum(sizes) for sizes in mapped_ranges.values() if len(sizes) > 1)
+
+        overlapping = set()
+        previous_key = (0, 0)
+        previous_end = 0
+        for key in sorted(sources):
+            pointer, size = key
+            if pointer < previous_end:
+                raise HostStorePreparationError("distinct host storages share backing bytes")
+            if pointer // PAGESIZE * PAGESIZE < _round_up_to_page(previous_end):
+                overlapping.update((previous_key, key))
+            previous_key, previous_end = key, pointer + size
+
+        non_block = {
+            _storage_key(entry.source)
+            for entry in self.non_block
+            if entry.source.layout == torch.strided and entry.source.numel()
+        }
+        work: dict[int, list[list[_HostTensor]]] = defaultdict(list)
+        for key in sorted(overlapping):
+            entries = sources[key]
+            storage = entries[0].source.untyped_storage()
+            try:
+                if _range_is_pinned(storage, 0, key[1]):
+                    continue
+            except (RuntimeError, OSError):
+                # Leave the range in place when ownership could not be verified.
+                continue
+            if key in non_block:
+                raise HostStorePreparationError("streamed storage is also held by a non-block tensor")
+            work[first_blocks[key]].append(entries)
+        return work
+
+    def _pack_arena(
+        self,
+        sources: list[list[_HostTensor]],
+        size: int,
+        sample_rss: Callable[[], int],
+    ) -> dict[tuple[int, int], _Arena]:
+        backing = torch.empty(size + 2 * PAGESIZE, dtype=torch.uint8, device="cpu").untyped_storage()
+        start = PAGESIZE + (-backing.data_ptr()) % PAGESIZE
+        arena = _Arena(backing, start, size)
+        offset = start
+        staged = []
+        regions = {}
+        for entries in sources:
+            old_storage = entries[0].source.untyped_storage()
+            length = old_storage.nbytes()
+            region = backing[offset : offset + length]
+            _storage_bytes(region, 0, length).copy_(_storage_bytes(old_storage, 0, length))
+            for entry in entries:
+                old = entry.source
+                view = torch.empty(0, dtype=old.dtype, device="cpu").set_(
+                    region, old.storage_offset(), old.shape, old.stride(),
+                )
+                staged.append((entry, old, view))
+            regions[(region.data_ptr(), length)] = arena
+            offset += _round_up_to_page(length)
+            sample_rss()
+
+        rebound = 0
+        try:
+            for entry, _, view in staged:
+                entry.rebind(view)
+                rebound += 1
+                sample_rss()
+        except BaseException:
+            # The staged references must survive until every binding can commit or roll back.
+            for entry, old, _ in reversed(staged[:rebound]):
+                entry.rebind(old)
+            raise
+        for entry, _, _ in staged:
+            entry.arena = arena
+        return regions
+
+    def _convert_overlapping_sources(self) -> None:
+        import psutil
+
+        metrics = self.host_conversion
+        process = psutil.Process()
+        before = process.memory_info().rss
+        metrics.rss_before_bytes = metrics.rss_peak_bytes = before
+
+        layout = getattr(self.model, "_longcat_host_arenas", None)
+        if layout is None:
+            layout = self.model._longcat_host_arenas = {}
+        work = self._overlapping_sources(layout)
+        sizes = {
+            index: sum(_round_up_to_page(_storage_key(entries[0].source)[1]) for entries in sources)
+            for index, sources in work.items()
+        }
+        planned_max = max((size + 2 * PAGESIZE for size in sizes.values()), default=0)
+        ceiling = before + planned_max + _CONVERSION_RSS_ALLOWANCE
+
+        def sample_rss() -> int:
+            current = process.memory_info().rss
+            metrics.rss_peak_bytes = max(metrics.rss_peak_bytes or 0, current)
+            if current > ceiling:
+                raise HostStorePreparationError("host arena conversion exceeded the working-set bound")
+            return current
+
+        for index, sources in sorted(work.items()):
+            allocation_size = sizes[index] + 2 * PAGESIZE
+            if sample_rss() + allocation_size > ceiling:
+                raise HostStorePreparationError("retained host backing leaves insufficient room for the next arena")
+            metrics.largest_arena_bytes = max(metrics.largest_arena_bytes, allocation_size)
+            # Only this block's transaction owns old storage references. Let them go before the next allocation.
+            layout.update(self._pack_arena(sources, sizes[index], sample_rss))
+            metrics.arena_count += 1
+            sample_rss()
+        if not metrics.within_bound:
+            raise HostStorePreparationError("host arena conversion exceeded the working-set bound")
+
+    def prepare_host_layout(self) -> None:
+        """Commit any needed CPU arena conversions before acquiring CUDA registrations."""
+        if self.host_layout_prepared:
             return
-        api = None
-        status = "fallback_async_unavailable"
         if self.copy_stream is not None:
-            status = "fallback_budget"
+            self.host_fallback = "fallback_budget"
         if self.copy_stream is not None and self.budget > 0:
-            status = "fallback_api"
+            self.host_fallback = "fallback_api"
             try:
                 with torch.cuda.device(self.device):
                     runtime = torch.cuda.cudart()
                     if callable(runtime.cudaHostRegister) and callable(runtime.cudaHostUnregister):
-                        api = runtime
+                        self.host_api = runtime
             except (AttributeError, RuntimeError, OSError):
                 pass
+        if self.host_api is not None:
+            start = perf_counter()
+            try:
+                with torch.cuda.device(self.device):
+                    self._convert_overlapping_sources()
+            finally:
+                self.host_conversion.seconds = perf_counter() - start
+        self.host_layout_prepared = True
+
+    def prepare_host_store(self) -> None:
+        """Prepare and register CPU block storage without running a block."""
+        if self.host_prepared:
+            return
+        self.prepare_host_layout()
+        api = self.host_api
+        results: dict[tuple[int, int], str] = {}
         with torch.cuda.device(self.device) if api is not None else nullcontext():
             for group in self.host:
                 for entry in group:
-                    entry.pin_state = self._register(entry.source, api) if api is not None else status
+                    entry.pin_state = self.host_fallback
+                    if api is not None:
+                        source = entry.source
+                        if source.layout != torch.strided or not source.numel():
+                            entry.pin_state = "ineligible_layout"
+                        else:
+                            arena = entry.arena
+                            storage = arena.storage if arena is not None else source.untyped_storage()
+                            offset = arena.offset if arena is not None else 0
+                            length = arena.size if arena is not None else storage.nbytes()
+                            key = storage.data_ptr() + offset, length
+                            if key not in results:
+                                results[key] = self._register(storage, offset, length, api, arena=arena is not None)
+                            entry.pin_state = results[key]
                     if entry.pin_state not in ("registered", "external"):
                         self._warn_once(entry.pin_state)
         self.host_prepared = True

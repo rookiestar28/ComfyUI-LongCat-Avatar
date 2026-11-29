@@ -10,7 +10,7 @@ import time
 from types import SimpleNamespace
 
 from measure_layer_streaming import validate_checkout
-from streaming_host_evidence import HostEvidence, block_sources, coverage
+from streaming_host_evidence import HostEvidence, block_sources, conversion_readback, coverage, streamer_sources
 
 
 def run(args):
@@ -26,7 +26,7 @@ def run(args):
         OFFICIAL_V16_INT8_SHARDED,
         validate_checkpoint_source,
     )
-    from LongCat_Video.layer_streaming import STREAMING_PINNED_RAM_FRACTION, BlockStreamer
+    from LongCat_Video.layer_streaming import STREAMING_PINNED_RAM_FRACTION, BlockStreamer, HostStorePreparationError
     from LongCat_Video.longcat_video.modules.quantization import load_quantized_dit
     from LongCat_Video.model_loading_contract import resolve_dit_load_plan
 
@@ -53,17 +53,26 @@ def run(args):
     sources = block_sources(dit)
     if not sources or any(source.device.type != "cpu" for source in sources):
         raise RuntimeError("the loaded DiT must have CPU-backed block tensors")
-    evidence = HostEvidence(torch, sources)
-    evidence.observe("before")
+    del sources
     errors = []
     with torch.inference_mode():
         streamer = BlockStreamer(dit, "blocks", device, 1)
-        started = time.perf_counter()
         try:
             try:
-                streamer.prepare_host_store()
+                streamer.prepare_host_layout()
             except (RuntimeError, OSError) as exc:
-                errors.append({"phase": "registration", "error_type": type(exc).__name__})
+                error = {"phase": "conversion", "error_type": type(exc).__name__}
+                if isinstance(exc, HostStorePreparationError):
+                    error["reason"] = str(exc)
+                errors.append(error)
+            evidence = HostEvidence(torch, streamer_sources(streamer))
+            evidence.observe("before")
+            started = time.perf_counter()
+            if not errors:
+                try:
+                    streamer.prepare_host_store()
+                except (RuntimeError, OSError) as exc:
+                    errors.append({"phase": "registration", "error_type": type(exc).__name__})
             registration_seconds = time.perf_counter() - started
             evidence.observe("peak", streamer)
             report = coverage(streamer)
@@ -76,11 +85,14 @@ def run(args):
             unregistration_seconds = time.perf_counter() - started
     evidence.observe("after", streamer)
     registered = report["by_reason"].get("registered", {}).get("bytes", 0)
+    retained_source_ranges = evidence.same_source_ranges(block_sources(dit))
     report.update(
         status="PASS" if (
             not errors
-            and registered == report["total_block_bytes"]
+            and 0 < registered == report["total_block_bytes"] == evidence.samples["peak"]["cuda_pinned_source_bytes"]
             and set(report["by_reason"]) == {"registered"}
+            and streamer.host_conversion.within_bound
+            and retained_source_ranges
             and evidence.passes(streamer.budget)
         ) else "QUESTION",
         commit=args.commit,
@@ -95,7 +107,9 @@ def run(args):
         load_seconds=load_seconds,
         registration_seconds=registration_seconds,
         unregistration_seconds=unregistration_seconds,
+        host_conversion=conversion_readback(streamer),
         host_memory=evidence.samples,
+        retained_source_ranges_after_close=retained_source_ranges,
         errors=errors,
     )
     print("registration=" + json.dumps(report, sort_keys=True), flush=True)
