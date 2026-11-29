@@ -15,6 +15,14 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 <details>
 
+<summary><strong>Comfy-Org companion assets for Avatar 1.6</strong></summary>
+
+- The Model node can opt into the Comfy-Org DMD and OPSD LoRAs and Wan 2.1 VAE with either official sharded Avatar 1.6 DiT. See [Comfy-Org companion assets for Avatar 1.6](#comfy-org-companion-assets-for-avatar-16) for the files and optional Core encoder connections.
+
+</details>
+
+<details>
+
 <summary><strong>DiT block streaming prefetch</strong></summary>
 
 - Streaming now prefetches the configured number of blocks and transfers block LoRA weights with their projections. Higher prefetch depths can improve throughput at the cost of more VRAM.
