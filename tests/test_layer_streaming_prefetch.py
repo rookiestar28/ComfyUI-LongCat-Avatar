@@ -314,6 +314,55 @@ class LayerStreamingReproductionTests(unittest.TestCase):
             finally:
                 streamer.close()
 
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows file-mapping readback")
+    def test_mapped_buffers_keep_host_sources_through_placement_and_reopen(self):
+        model, _ = self.mapped_fixture()
+        for block in model.blocks:
+            block.forward = lambda value, block=block: value + next(block.buffers())[0]
+        for generation in range(2):
+            with self.subTest(generation=generation):
+                with _streaming_model(model, "blocks", torch.device("cuda"), 1):
+                    streamer = model._longcat_block_streamer
+                    entries = [entry for group in (*streamer.host, streamer.non_block) for entry in group]
+                    host_pointers = [entry.source.data_ptr() for entry in entries]
+                    for entry in entries:
+                        self.assertIsNot(entry.tensor, entry.source, "bound tensors must not alias host source objects")
+                        self.assertEqual(entry.source.device.type, "cpu")
+                    allocations_at_compute = []
+
+                    def observe_first_block(_module, _args):
+                        self.assertIn(model.blocks[0].first.data_ptr(), self.transfers.device_allocations)
+                        self.assertEqual([entry.source.data_ptr() for entry in entries], host_pointers)
+                        allocations_at_compute.append(model.blocks[0].first.data_ptr())
+
+                    with ExitStack() as stack:
+                        handle = model.blocks[0].register_forward_pre_hook(observe_first_block)
+                        stack.callback(handle.remove)
+                        self.assertEqual(model.blocks[0](torch.tensor(0)).item(), 11)
+                    self.assertTrue(allocations_at_compute)
+                    self.assertEqual(model.blocks[0].first.data_ptr(), streamer.host[0][0].source.data_ptr())
+                    self.assertEqual(model.blocks[1](torch.tensor(0)).item(), 33)
+                self.assertEqual([entry.tensor.data_ptr() for entry in entries], host_pointers)
+                self.assertTrue(all(tensor.device.type == "cpu" for tensor in (*model.parameters(), *model.buffers())))
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows file-mapping readback")
+    def test_streaming_after_eager_rebind_drops_stale_arenas(self):
+        model, _ = self.mapped_fixture()
+        pipeline = LongCatVideoAvatarPipeline.__new__(LongCatVideoAvatarPipeline)
+        pipeline.dit = model
+        with _streaming_model(model, "blocks", torch.device("cuda"), 1):
+            keys = set(model._longcat_host_arenas)
+            self.assertTrue(keys)
+            old_arenas = [weakref.ref(arena) for arena in model._longcat_host_arenas.values()]
+        with _streaming_model(model, "blocks", torch.device("cuda"), 1):
+            self.assertTrue(keys <= model._longcat_host_arenas.keys())
+        pipeline.dit_to("cuda")
+        pipeline.dit_to("cpu")
+        self.assertFalse(keys.intersection(model._longcat_host_arenas), "eager offload retained orphaned arena views")
+        self.assertTrue(all(ref() is None for ref in old_arenas))
+        with _streaming_model(model, "blocks", torch.device("cuda"), 1):
+            self.assertFalse(keys.intersection(model._longcat_host_arenas), "eager copies orphaned the old arena views")
+
     def pipeline(self):
         pipeline = LongCatVideoAvatarPipeline.__new__(LongCatVideoAvatarPipeline)
         pipeline.dit = self.dit
@@ -351,6 +400,34 @@ class LayerStreamingReproductionTests(unittest.TestCase):
             1,
             "non-block weights should stay placed across contexts in the same runtime plan",
         )
+
+    def test_decode_device_boundary_drains_streamer_and_reuses_registered_host_store(self):
+        pipeline = self.pipeline()
+        self.cache_pass(pipeline)
+        streamer = self.dit._longcat_block_streamer
+        registrations = list(self.transfers.registration_calls)
+        self.assertTrue(registrations)
+        self.assertTrue(streamer.ready)
+        self.assertTrue(streamer.pending)
+        self.assertIn(self.dit.input_scale.data_ptr(), self.transfers.device_allocations)
+
+        def vae_to(*args, **kwargs):
+            self.assertFalse(streamer.ready)
+            self.assertFalse(streamer.pending)
+            self.assertNotIn(self.dit.input_scale.data_ptr(), self.transfers.device_allocations)
+            self.assertEqual(self.transfers.placed_blocks(self.dit), 0)
+            self.assertTrue(self.transfers.pinned_allocations)
+            return pipeline.vae
+
+        with patch.object(pipeline.vae, "to", side_effect=vae_to) as vae:
+            prepare = getattr(pipeline, "_prepare_vae_decode", None)
+            self.assertIsNotNone(prepare, "VAE device placement must drain the DiT window first")
+            prepare("cuda")
+            vae.assert_called_once_with("cuda", non_blocking=True)
+        self.cache_pass(pipeline)
+        self.assertIs(self.dit._longcat_block_streamer, streamer)
+        self.assertEqual(self.transfers.registration_calls, registrations)
+        self.assertIn(self.dit.input_scale.data_ptr(), self.transfers.device_allocations)
 
     def test_copy_stream_is_reused_across_generations_per_device(self):
         streams = []

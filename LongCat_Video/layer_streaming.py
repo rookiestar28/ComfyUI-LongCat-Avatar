@@ -82,6 +82,27 @@ def _storage_key(tensor: torch.Tensor) -> tuple[int, int]:
     return storage.data_ptr(), storage.nbytes()
 
 
+def prune_host_arenas(model: nn.Module) -> None:
+    layout = getattr(model, "_longcat_host_arenas", None)
+    if not layout:
+        return
+
+    roots = [model]
+    for index, lora in streamed_lora_modules(model):
+        if index is not None:
+            roots.extend((lora.lora_down, lora.lora_up))
+    live = {
+        _storage_key(tensor)
+        for root in roots
+        for tensor in _tensors(root)
+        if tensor.device.type == "cpu" and tensor.layout == torch.strided
+    }
+    # Eager placement can replace CPU storages. Retaining orphaned regions
+    # keeps a second copy of the DiT alive on the host.
+    for key in layout.keys() - live:
+        del layout[key]
+
+
 def _storage_bytes(storage: torch.UntypedStorage, offset: int, size: int) -> torch.Tensor:
     return torch.empty(0, dtype=torch.uint8, device="cpu").set_(storage, offset, (size,), (1,))
 
@@ -318,6 +339,8 @@ class BlockStreamer:
                 original = tensor.data
                 self.non_block.append(_HostTensor(tensor, original, bindings=bindings[id(tensor)]))
 
+        prune_host_arenas(self.model)
+
         for index, block in enumerate(self.blocks):
             self.hooks.append(block.register_forward_pre_hook(lambda module, args, i=index: self._before(i)))
             self.hooks.append(
@@ -487,8 +510,13 @@ class BlockStreamer:
                     storage, old.storage_offset(), old.shape, old.stride(),
                 )
                 replacement = view
-                if entry.mapping_bases and isinstance(tensor, nn.Parameter):
-                    replacement = nn.Parameter(view, requires_grad=tensor.requires_grad)
+                if entry.mapping_bases:
+                    if isinstance(tensor, nn.Parameter):
+                        replacement = nn.Parameter(view, requires_grad=tensor.requires_grad)
+                    else:
+                        # Device placement retargets the binding's .data. Its CPU
+                        # source must be a separate object or eviction becomes a no-op.
+                        replacement = view.detach().requires_grad_(tensor.requires_grad)
             staged.append((entry, tensor, old, replacement, view))
         rebound = 0
         try:
@@ -820,6 +848,26 @@ class BlockStreamer:
     def owns_lora(self, lora: Any) -> bool:
         return id(lora) in self.lora_indices
 
+    def _restore_host_bindings(self) -> None:
+        for entries in (*self.host, self.non_block):
+            for entry in entries:
+                entry.tensor.data = entry.source
+        self.ready.clear()
+        self.pending.clear()
+        self.executing = None
+        self.started = False
+        self.non_block_placed = False
+
+    def release_device_weights(self) -> None:
+        """Drain the device window while retaining the reusable host store."""
+        if not (self.ready or self.pending or self.non_block_placed):
+            return
+        # VAE decode must not overlap the DiT window. Wait for both copy and
+        # compute readers before dropping the owned allocations.
+        if self.cuda:
+            torch.cuda.synchronize(self.device)
+        self._restore_host_bindings()
+
     def close(self) -> None:
         if self.closed:
             return
@@ -829,11 +877,7 @@ class BlockStreamer:
         for handle in self.hooks:
             handle.remove()
         self.hooks.clear()
-        for entries in (*self.host, self.non_block):
-            for entry in entries:
-                entry.tensor.data = entry.source
-        self.ready.clear()
-        self.pending.clear()
+        self._restore_host_bindings()
         error = None
         with _PIN_LOCK:
             for registration in tuple(self.registrations.values()):

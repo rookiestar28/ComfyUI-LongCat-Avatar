@@ -19,7 +19,7 @@ from .modules.autoencoder_kl_wan import AutoencoderKLWan
 from .modules.avatar.longcat_video_dit_avatar import LongCatVideoAvatarTransformer3DModel
 #from .context_parallel import context_parallel_util
 from .utils.bukcet_config import get_bucket_config
-from ..layer_streaming import BlockStreamer, _streaming_model
+from ..layer_streaming import BlockStreamer, _streaming_model, prune_host_arenas
 from ..debug_profile import ensure_debug_profiler
 from contextlib import AbstractContextManager
 import ftfy
@@ -343,7 +343,15 @@ class LongCatVideoAvatarPipeline:
                 streamer.close()
                 raise
             self._dit_streamer = streamer
+        else:
+            self._dit_streamer.place_non_block()
         return nullcontext(self.dit)
+
+    def _prepare_vae_decode(self, device: str | torch.device) -> None:
+        streamer = getattr(self, "_dit_streamer", None)
+        if streamer is not None:
+            streamer.release_device_weights()
+        self.vae = self.vae.to(device, non_blocking=True)
 
 
     def _get_t5_prompt_embeds(
@@ -1082,7 +1090,7 @@ class LongCatVideoAvatarPipeline:
 
         self._current_timestep = None
         with debug_profile.phase("vae_to_device_for_decode"):
-            self.vae = self.vae.to(device, non_blocking=True)
+            self._prepare_vae_decode(device)
         if output_type == 'latent':
             return latents
 
@@ -1387,7 +1395,7 @@ class LongCatVideoAvatarPipeline:
         debug_profile.end_phase("denoising_loop")
         self._current_timestep = None
         with debug_profile.phase("vae_to_device_for_decode"):
-            self.vae = self.vae.to(device, non_blocking=True)
+            self._prepare_vae_decode(device)
         if output_type == 'latent':
             return latents
 
@@ -1781,7 +1789,7 @@ class LongCatVideoAvatarPipeline:
         self._current_timestep = None
 
         with debug_profile.phase("vae_to_device_for_decode"):
-            self.vae = self.vae.to(device, non_blocking=True)
+            self._prepare_vae_decode(device)
         if output_type == 'latent':
             return latents
 
@@ -1819,6 +1827,8 @@ class LongCatVideoAvatarPipeline:
                 for lora_network in self.dit.lora_dict.values():
                     for lora in lora_network.loras:
                         lora.to(device, non_blocking=True)
+            if torch.device(device).type == "cpu":
+                prune_host_arenas(self.dit)
         return self
 
     def to(self, device: str | torch.device):

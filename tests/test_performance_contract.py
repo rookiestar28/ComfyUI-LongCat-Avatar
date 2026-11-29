@@ -173,6 +173,22 @@ class PerformanceContractTests(unittest.TestCase):
         self.assertGreaterEqual(source.count("vae_decode"), 3)
         self.assertGreaterEqual(source.count("postprocess_video"), 3)
 
+    def test_all_avatar_paths_prepare_the_vae_before_decode(self):
+        source = Path("LongCat_Video/longcat_video/pipeline_longcat_video_avatar.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        for name in ("generate_at2v", "generate_ai2v", "generate_avc"):
+            with self.subTest(path=name):
+                method = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == name)
+                calls = [
+                    node for node in ast.walk(method)
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                ]
+                prepare = [call.lineno for call in calls if call.func.attr == "_prepare_vae_decode"]
+                decode = [call.lineno for call in calls if call.func.attr == "decode"]
+                self.assertEqual(len(prepare), 1)
+                self.assertEqual(len(decode), 1)
+                self.assertLess(prepare[0], decode[0])
+
     def test_avatar_continuation_keeps_kv_cache_on_gpu(self):
         for path in AVATAR_GENERATION_SOURCE_PATHS:
             with self.subTest(path=str(path)):
