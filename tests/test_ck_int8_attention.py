@@ -255,6 +255,7 @@ class KitchenAvatarRoutingTests(unittest.TestCase):
                 scheduler_subfolder="scheduler", dit_config_dir=str(root / "dit"),
                 model_type=wrapper.AVATAR_V15, effective_num_inference_steps=1,
                 effective_text_guidance_scale=1, effective_audio_guidance_scale=1, scheduler_source="fixture",
+                companion_asset_source=wrapper.OFFICIAL_COMPANION_ASSETS,
             )
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             stack.enter_context(patch.object(wrapper, "resolve_avatar_model_contract", return_value=fake_contract))

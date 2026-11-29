@@ -358,7 +358,11 @@ class _ModelWithoutDit:
     """A 1.5 model whose DiT must never be read by the Sampler."""
 
     use_distill = True
-    model_contract = types.SimpleNamespace(model_type=V15, ignored_lora_selection=None)
+    model_contract = types.SimpleNamespace(
+        model_type=V15,
+        ignored_lora_selection=None,
+        companion_asset_source=model_contract.OFFICIAL_COMPANION_ASSETS,
+    )
 
     @property
     def dit(self):
