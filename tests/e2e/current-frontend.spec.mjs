@@ -13,6 +13,9 @@ const workflow = JSON.parse(
   ),
 );
 
+const legacyModelValues = workflow.nodes.find(({ type }) => type === "LongCat_Video_SM_Model")
+  .widgets_values;
+
 const workflowLongCatTypes = Object.freeze(
   workflow.nodes
     .map(({ type }) => type)
@@ -390,7 +393,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
     expect.soft(preChangeInventory.namedValues ?? {}).not.toHaveProperty(
       "longcat_inference_weight_mode_selector",
     );
-    expect.soft(preChangeInventory.workflowValues).toHaveLength(5);
+    expect.soft(preChangeInventory.workflowValues).toEqual([...legacyModelValues, "official"]);
     expect.soft(liveOptionLabels).toContain("future_host_mode");
     expect.soft(liveOptionLabels.filter((label) => label === "future_host_mode")).toHaveLength(1);
     expect.soft(selector.locator(".longcat-model-dropdown__title b")).toHaveCount(0);
@@ -462,11 +465,13 @@ test.describe("current ComfyUI frontend browser contract", () => {
     });
     expect(roundTripState.serializedValue).toBe("official_int8_sharded");
     expect(roundTripState.widgetValue).toBe("official_int8_sharded");
-    expect(roundTripState.workflowValues).toHaveLength(5);
+    const expectedRoundTripValues = ["official_int8_sharded", ...legacyModelValues.slice(1), "official"];
+    expect(roundTripState.workflowValues).toEqual(expectedRoundTripValues);
     expect(roundTripState.namedValues ?? {}).not.toHaveProperty(
       "longcat_inference_weight_mode_selector",
     );
     expect(roundTripState.promptInputs).toMatchObject({
+      companion_asset_source: "official",
       inference_weight_mode: "official_int8_sharded",
     });
     expect(roundTripState.promptInputs).not.toHaveProperty(
@@ -478,7 +483,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
       value: "official_int8_sharded",
       workflowValues: expect.any(Array),
     });
-    expect(roundTripState.cloneState.workflowValues).toHaveLength(5);
+    expect(roundTripState.cloneState.workflowValues).toEqual(expectedRoundTripValues);
 
     await page.evaluate(async () => {
       const serialized = window.app.graph.serialize();
@@ -606,6 +611,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
       true,
       "LongCat-Video-Avatar-vae.safetensors",
       "longcat-avatar-dmd_lora.safetensors",
+      "official",
     ]);
     expect(migration.oldMissingBoolean.promptInputs).toMatchObject(
       migration.oldMissingBoolean.values,
@@ -625,12 +631,21 @@ test.describe("current ComfyUI frontend browser contract", () => {
       false,
       "LongCat-Video-Avatar-vae.safetensors",
       "longcat-avatar-dmd_lora.safetensors",
+      "official",
     ]);
     expect(migration.invalidCurrentValue.label).toBe("retired_host_mode");
     expect(migration.invalidCurrentValue.values.inference_weight_mode).toBe(
       "retired_host_mode",
     );
     expect(migration.invalidCurrentValue.workflowValues[0]).toBe("retired_host_mode");
+    expect(migration.invalidCurrentValue.workflowValues).toEqual([
+      "retired_host_mode",
+      "sdpa",
+      true,
+      "LongCat-Video-Avatar-vae.safetensors",
+      "longcat-avatar-dmd_lora.safetensors",
+      "official",
+    ]);
     expect(migration.namedAuthority.values).toEqual({
       attention_mode: "sdpa",
       auto_download_missing_weights: false,
@@ -644,6 +659,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
       false,
       "LongCat-Video-Avatar-vae.safetensors",
       "longcat-avatar-dmd_lora.safetensors",
+      "official",
     ]);
     expect(migration.namedAuthority.label).toBe("Official INT8");
     for (const state of Object.values(migration)) {
@@ -1594,7 +1610,7 @@ test.describe("current ComfyUI frontend browser contract", () => {
         expect.objectContaining({ name: "longcat_inference_weight_mode_selector" }),
       ]),
     );
-    expect(promotion.innerWorkflowValues).toHaveLength(5);
+    expect(promotion.innerWorkflowValues).toEqual([...legacyModelValues, "official"]);
     expect(promotion.innerNamedValues ?? {}).not.toHaveProperty(
       "longcat_inference_weight_mode_selector",
     );
