@@ -339,6 +339,16 @@ class LongCatVideoAvatarTransformer3DModel(
         networks = {}
         for key, path in (("dmd", dmd_path), ("opsd", opsd_path)):
             state = convert_comfyorg_lora(load_file(path, device="cpu"))
+            # Guard: every kept adapter tensor must own private storage. Do not simplify.
+            # `load_file` returns tensors mapped from the adapter file, and `convert_comfyorg_lora` passes most of them
+            # through as the same objects. With `assign=True` below they would stay mapped. The block streamer accepts only
+            # the shard mappings registered on the DiT and otherwise logs `fallback_shard_mapping_unknown`, drops to
+            # synchronous placement and fails the streaming gate of every `comfyorg` run.
+            # Keep this copy unconditional and in the source dtype. A copy that depends on a platform or mapping query
+            # leaves the other platforms on a different code path; widening to FP32 to get a copy for free doubles the
+            # BF16 matrices that `preserve_dtype=True` exists to keep. Rebinding `state` also drops the file's own dict,
+            # so the mapping of one file is released before the next file is read.
+            state = {name: tensor.clone(memory_format=torch.contiguous_format) for name, tensor in state.items()}
             # Strict assign must cover every persistent adapter tensor built on meta.
             # Without preserve_dtype, a materialized build casts BF16 matrices to FP32 and doubles their memory.
             with torch.device("meta"):
