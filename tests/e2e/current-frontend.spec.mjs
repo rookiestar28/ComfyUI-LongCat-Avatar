@@ -313,18 +313,21 @@ test.describe("current ComfyUI frontend browser contract", () => {
     const dropdownMetrics = await selector.getByRole("listbox").evaluate((element) => {
       const listBounds = element.getBoundingClientRect();
       const scaleY = listBounds.height / element.offsetHeight;
-      const fifthCard = element.querySelectorAll(".longcat-model-dropdown__item")[4];
+      // The list is sized to all built-in modes. Keep this count in the test: a count read from
+      // the product would still pass after a built-in card was lost.
+      const builtInCardCount = 6;
+      const lastBuiltInCard = element.querySelectorAll(".longcat-model-dropdown__item")[builtInCardCount - 1];
       const clientTop = listBounds.top + element.clientTop * scaleY;
-      const fifthCardBottom = (fifthCard.getBoundingClientRect().bottom - clientTop) / scaleY;
+      const lastBuiltInCardBottom = (lastBuiltInCard.getBoundingClientRect().bottom - clientTop) / scaleY;
       const bottomPadding = Number.parseFloat(getComputedStyle(element).paddingBottom);
       return {
         clientHeight: element.clientHeight,
         scrollHeight: element.scrollHeight,
-        fiveCardHeight: fifthCardBottom + bottomPadding,
+        builtInCardsHeight: lastBuiltInCardBottom + bottomPadding,
       };
     });
     expect(expandedBox.height).toBeLessThanOrEqual(openBox.height + 2);
-    expect(Math.abs(dropdownMetrics.clientHeight - dropdownMetrics.fiveCardHeight)).toBeLessThanOrEqual(1);
+    expect(Math.abs(dropdownMetrics.clientHeight - dropdownMetrics.builtInCardsHeight)).toBeLessThanOrEqual(1);
     expect(dropdownMetrics.scrollHeight).toBeGreaterThan(dropdownMetrics.clientHeight);
     await selector.getByRole("button", { name: /future_host_mode/ }).scrollIntoViewIfNeeded();
     const currentPath = testInfo.outputPath(
