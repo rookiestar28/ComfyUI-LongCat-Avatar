@@ -231,6 +231,25 @@ Documentation-only changes may skip test execution when they do not modify code,
 
 If workflow JSON files are touched, run `tests.test_workflow_contract`.
 
+### Hosted CI (supplemental)
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request that targets `main`. It is a supplement: the local Windows Full Gate above remains the authoritative acceptance result, and CI is not a merge gate.
+
+The jobs, and the local environment each one mirrors:
+
+| Job | Runs on | Mirrors |
+| --- | --- | --- |
+| `hygiene` | Linux, Python 3.13 | the pre-commit hooks, the Registry metadata validator, the release archive audit, and the check that no tracked path is ignored |
+| `compile-py310` | Linux, Python 3.10 | the `requires-python` floor: `py_compile` over every tracked Python file |
+| `unit-bare` | Linux and Windows, Python 3.11 and 3.13 | the repository `.venv` run, which has no packages installed and skips every test that needs one |
+| `unit-full` | Linux and Windows, Python 3.12 | the `$TORCH_PYTHON` run, with CPU torch and `requirements.txt` |
+
+- The unit suite is not run on Python 3.10, because two test modules import `tomllib`, which arrived in 3.11. Python 3.10 is covered by the compile check only.
+- Both unit jobs run `python -B -m unittest discover -s tests`, the form the local Full Gate script uses, so the test and skip counts compare with the local runs.
+- `unit-full` installs two packages on behalf of the ComfyUI host, which supplies them and is why `requirements.txt` does not list them: CPU torch, installed first so pip does not fetch a CUDA wheel, and `psutil`, pinned to the version in `LongCat_Video/requirements.txt`. No product or requirements file changes for this.
+- Expect platform differences against the local Windows runs: tests gated on `sys.platform == "win32"` skip on Linux, and symlink tests behave differently on a hosted Windows image. A count difference is explained per module, never fixed by weakening an assertion.
+- `tests/test_ci_workflow_contract.py` guards the workflow file: a read-only token, no secrets, no `pull_request_target`, every action pinned to a full commit SHA from an allow-list of two, `persist-credentials: false`, a timeout on every job, `fail-fast: false` on every matrix, line endings kept as stored, and no cache. Change the workflow and the guard together.
+
 ## 7. Prohibited Test Behavior
 
 Default tests must not:
