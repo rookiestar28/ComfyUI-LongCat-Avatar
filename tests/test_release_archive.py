@@ -22,7 +22,7 @@ class ReleaseArchiveTests(unittest.TestCase):
         self.assertTrue(REQUIRED_ARCHIVE_PATHS.issubset(report.entries))
         self.assertEqual(report.registered_node_count, 9)
         self.assertEqual(report.workflow_longcat_node_count, 8)
-        self.assertEqual(report.workflow_version, "1.0.0")
+        self.assertEqual(report.workflow_version, "1.1.0")
         self.assertRegex(report.content_sha256, r"^[0-9a-f]{64}$")
         for forbidden_prefix in (
             ".github/", ".planning/", ".sessions/", "reference/", "tests/", "scripts/",
