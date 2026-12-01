@@ -119,6 +119,9 @@ jobs:
     name: Unit tests, CPU torch and requirements (${{ matrix.os }}, Python 3.12)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      # Diagnostic for a native crash seen on a hosted Windows runner: a fatal signal then prints the Python stack.
+      PYTHONFAULTHANDLER: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -156,6 +159,11 @@ jobs:
       - name: Confirm the CPU torch was kept
         run: |
           python -c "import sys, torch; v = torch.__version__; print(v); sys.exit(0 if v == '2.10.0+cpu' else 'torch was replaced: ' + v)"
+
+      # Diagnostic only: the runner's CPU and the kernel set torch chose, printed ahead of the suite.
+      - name: Print the CPU and torch's CPU capability
+        run: |
+          python -c "import platform, torch; print(platform.processor()); print(platform.machine()); print(torch.backends.cpu.get_cpu_capability())"
 
       - name: Run the unit suite
         run: python -B -m unittest discover -s tests
