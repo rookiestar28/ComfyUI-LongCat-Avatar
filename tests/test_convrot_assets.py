@@ -30,12 +30,14 @@ class ConvRotAssetTests(unittest.TestCase):
 
     def test_explicit_and_automatic_nested_selection(self):
         self.assertEqual(convrot_dit_choices(self.folders), ["auto", self.selected])
-        self.assertEqual(resolve_convrot_dit(self.folders, "auto"), str(self.checkpoint))
-        self.assertEqual(resolve_convrot_dit(self.folders, self.selected), str(self.checkpoint))
+        # GUARD: the product compares and returns resolved paths, and Windows resolve() expands 8.3 short names
+        # (RUNNER~1) that tempfile does not, so the expected values must be resolved too.
+        self.assertEqual(resolve_convrot_dit(self.folders, "auto"), str(self.checkpoint.resolve()))
+        self.assertEqual(resolve_convrot_dit(self.folders, self.selected), str(self.checkpoint.resolve()))
         clone = self.place(self.root, self.basename)
         with self.assertRaisesRegex(ValueError, "exact relative file"):
             resolve_convrot_dit(self.folders, "auto")
-        self.assertEqual(resolve_convrot_dit(self.folders, self.basename), str(clone))
+        self.assertEqual(resolve_convrot_dit(self.folders, self.basename), str(clone.resolve()))
 
     def test_duplicate_relative_path_across_configured_roots(self):
         other_root = self.folders.root / "another"
@@ -56,9 +58,13 @@ class ConvRotAssetTests(unittest.TestCase):
         outside = self.place(self.folders.root / "outside", self.basename)
         entry = self.place(self.root, "outside.safetensors")
         original_resolve = Path.resolve
+        # GUARD: the product resolves its roots first, so it asks resolve() about the resolved form of this entry.
+        # Windows resolve() expands 8.3 short names (RUNNER~1) that tempfile does not, so key the patch on the
+        # resolved entry, computed before the patch, or the patch never fires and the test checks the wrong error.
+        resolved_entry = original_resolve(entry)
 
         def resolved(path):
-            return outside if path == entry else original_resolve(path)
+            return outside if path == resolved_entry else original_resolve(path)
 
         with patch.object(type(entry), "resolve", resolved):
             with self.assertRaisesRegex(ValueError, "outside its model folder"):

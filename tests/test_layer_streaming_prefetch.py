@@ -29,7 +29,7 @@ from LongCat_Video.longcat_video.modules.avatar.longcat_video_dit_avatar import 
 from LongCat_Video.longcat_video.modules.lora_utils import LoRAModule, LoRANetwork
 from LongCat_Video.longcat_video.pipeline_longcat_video_avatar import LongCatVideoAvatarPipeline
 from LongCat_Video.performance_contract import apply_runtime_plan, build_runtime_plan, cleanup_runtime_plan
-from LongCat_Video.streaming_host_mappings import describe_shard, windows_host_memory
+from LongCat_Video.streaming_host_mappings import WindowsHostMemory, describe_shard, windows_host_memory
 from scripts.streaming_host_evidence import HostEvidence, block_sources, coverage, streamer_sources
 
 
@@ -123,6 +123,15 @@ class CpuTransfers:
             memory = SimpleNamespace(mapped_base=lambda pointer: None, available=lambda: (1 << 48, 1 << 48))
             stack.enter_context(patch("LongCat_Video.layer_streaming.windows_host_memory", return_value=memory))
             stack.enter_context(patch("psutil.Process", return_value=SimpleNamespace(memory_info=memory_info)))
+        else:
+            # GUARD: this fixture must not read the live host's headroom. The conversion floor
+            # (_CONVERSION_FREE_FLOOR, 32 GiB) sends a smaller host, such as a hosted runner, to
+            # fallback_conversion_headroom before any conversion runs. Real mapped readback stays; only the
+            # headroom is fixed. The low-headroom path is pinned separately by
+            # test_shard_conversion_requires_both_physical_and_commit_headroom, whose inner patch wins.
+            stack.enter_context(
+                patch.object(WindowsHostMemory, "available", return_value=(100 * 1024**3, 100 * 1024**3))
+            )
 
         def transfer(tensor, *args, **kwargs):
             device = kwargs.get("device", args[0] if args else None)
