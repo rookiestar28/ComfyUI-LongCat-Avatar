@@ -1,6 +1,6 @@
 # ComfyUI LongCat Avatar
 
-This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to ComfyUI. It focuses on CUDA inference, Whisper-large-v3 audio conditioning, distill LoRA inference (the selected distill LoRA for Avatar 1.5, the DMD and OPSD LoRA pair for Avatar 1.6), single-audio avatar generation for both versions, multi-audio generation for Avatar 1.5, single-file `.safetensors` DiT loading for Avatar 1.5, official sharded and official sharded INT8 DiT loading for both versions, and bounded automatic download of known official checkpoint assets.
+This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to ComfyUI. It focuses on CUDA inference, Whisper-large-v3 audio conditioning, distill LoRA inference (the selected distill LoRA for Avatar 1.5, the DMD and OPSD LoRA pair for Avatar 1.6), single-audio avatar generation for both versions, multi-audio generation for Avatar 1.5, single-file `.safetensors` DiT loading for Avatar 1.5, official sharded and official sharded INT8 DiT loading for both versions, the optional Comfy-Org companion files and ConvRot INT8 single-file DiT for Avatar 1.6, bounded DiT block streaming with prefetch, and bounded automatic download of known official checkpoint assets.
 
 <p align="center">
   <a href="https://github.com/meituan-longcat/LongCat-Video">Official LongCat-Video Repo</a> |
@@ -13,21 +13,18 @@ This repository adapts the official Avatar 1.5 and Avatar 1.6 pipelines to Comfy
 
 ## Last Update
 
-**Comfy-Org ConvRot INT8 for Avatar 1.6.** The Model node can load the local single-file DiT with the Comfy-Org companion set. See [Comfy-Org ConvRot single-file DiT](#comfy-org-convrot-single-file-dit) for setup.
-
 <details>
 
-<summary><strong>Comfy-Org companion assets for Avatar 1.6</strong></summary>
+<summary><strong>Comfy-Org files for Avatar 1.6 and DiT block prefetch in 1.1.0</strong></summary>
 
-- The Model node can opt into the Comfy-Org DMD and OPSD LoRAs and Wan 2.1 VAE with either official sharded Avatar 1.6 DiT. See [Comfy-Org companion assets for Avatar 1.6](#comfy-org-companion-assets-for-avatar-16) for the files and optional Core encoder connections.
-
-</details>
-
-<details>
-
-<summary><strong>DiT block streaming prefetch</strong></summary>
-
-- Streaming now prefetches the configured number of blocks and transfers block LoRA weights with their projections. Higher prefetch depths can improve throughput at the cost of more VRAM.
+- Added the `comfyorg_v16_int8_convrot_single_file` weight mode. It loads the local Comfy-Org ConvRot INT8 file `longcat-avatar-1.6_int8_convrot.safetensors` as one Avatar 1.6 DiT, so the official shards are not needed. The node does not download this file. See [Comfy-Org ConvRot single-file DiT](#comfy-org-convrot-single-file-dit).
+- Added the `companion_asset_source` input to the Model node. Set it to `comfyorg` to use the Comfy-Org DMD and OPSD LoRAs and the Wan 2.1 VAE with either official Avatar 1.6 sharded DiT or the ConvRot DiT. The Comfy-Org UMT5 and Whisper encoders connect through Core **Load CLIP** and **Load Audio Encoder**. The default stays `official`, so saved workflows behave as before. See [Comfy-Org companion assets for Avatar 1.6](#comfy-org-companion-assets-for-avatar-16).
+- `block_num` streaming now prefetches: values of 1 or more copy that many DiT blocks ahead on a separate CUDA stream from pinned host memory, within a budget of 40% of physical RAM. In CUDA checks, the streamed DiT output matched the full-load output exactly at depths 1, 2 and 4. In a synthetic INT8 block benchmark, each streamed block took about 40% of the time of the previous version, and every extra depth used more VRAM. Set `LONGCAT_STREAMING_ASYNC=0` for synchronous transfers.
+- Streaming is more careful with memory. Checkpoint files are released shard by shard as their weights move into the streaming store, and block transfers finish before VAE decode starts. When the host cannot register the weights for pinned transfers, streaming falls back to synchronous placement and prints `DiT streaming uses synchronous placement:` with the reason.
+- The Model node in both example workflows sits a little higher, so the sampler node no longer covers the model selector when Vue Nodes is on. Workflows you saved earlier keep their own node positions.
+- The Registry package no longer includes the five upstream command-line demos that the nodes never load.
+- Checked on Windows with CUDA, ComfyUI Core 0.46.0, `attention_mode=sdpa` and one 480p segment: the ConvRot DiT stayed within the limits set beforehand from the official Avatar 1.6 BF16 and INT8 outputs, and Avatar 1.6 BF16 generation completed. See [Validated Compatibility](#validated-compatibility).
+- Still not verified: ConvRot output quality beyond these numeric comparisons (lip-sync, identity, visual quality), ConvRot with `comfy_kitchen_int8` attention, asynchronous block streaming with official BF16 weights on Windows, generation with `sageattn`, two-speaker and 720p generation with Avatar 1.6, and macOS or MLX with Avatar 1.6.
 
 </details>
 
@@ -117,6 +114,22 @@ Every run in this table used `attention_mode=sdpa`. Both bundled example workflo
 
 With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` completed Avatar 1.6 INT8 single-audio generation in one segment (75 frames at 25 fps) and Avatar 1.5 INT8 single-audio generation in two segments (150 frames at 25 fps). The Avatar 1.5 run used the continuation KV cache for the second segment. Both runs exercised the prebuilt kernel for self and audio attention and used SDPA for text attention. With the same settings on that host, the denoising loop took 68.6 s for the Avatar 1.6 segment and 68.7 s and 62.9 s for the two Avatar 1.5 segments, against 111.1 s, 111.0 s, and 99.9 s with `sdpa`, and peak allocated GPU memory was unchanged. These completion and sanity checks leave lip-sync, identity, and image-quality stability unmeasured.
 
+### Avatar 1.6 Comfy-Org checks for 1.1.0
+
+On 2026-12-01, a Windows CUDA host with ComfyUI Core 0.46.0 and one NVIDIA RTX PRO 6000 Blackwell Workstation Edition GPU ran the same Avatar 1.6 request three times: one `ai2v` single-audio segment of 93 frames at the `480p` setting, 8 steps, the default LoRA mix, `attention_mode=sdpa`, `block_num` 1 with synchronous transfers, and the Comfy-Org companion set with the Core text and audio encoders. Only the DiT changed between the runs:
+
+| DiT | Weight mode | Result |
+| --- | --- | --- |
+| Official Avatar 1.6 BF16 | `official_v16_sharded` | Completed; reference for the comparison |
+| Official Avatar 1.6 INT8 | `official_v16_int8_sharded` | Completed; RGB RMSE 0.0246 against BF16 (32.2 dB PSNR) |
+| Comfy-Org ConvRot INT8 | `comfyorg_v16_int8_convrot_single_file` | Completed; RGB RMSE 0.0263 against BF16 (31.6 dB) and 0.0312 against INT8 (30.1 dB) |
+
+The limits for the ConvRot run were set from the two official runs before it ran: at most 1.5 times the official INT8-to-BF16 difference against BF16, and at most twice that difference against INT8. The ConvRot output stayed within both. These numbers compare decoded frames with each other; they are not a lip-sync, identity, or visual-quality claim.
+
+With the ConvRot DiT on the same host, block streaming with asynchronous transfers at `block_num` 1 and 2 kept every block on the prefetch path, and the DiT output was bit-for-bit identical to the unstreamed pass.
+
+The Comfy-Org LoRAs convert to the same values as the official Avatar 1.6 LoRAs cast to BF16, and the Wan 2.1 VAE decoded the same frames as the official VAE in a seeded CUDA check. On the official Avatar 1.6 INT8 DiT at `480p`, the Comfy-Org LoRAs and VAE reproduced the official frames exactly. Adding the Core text and audio encoders gave 42.8 dB aggregate PSNR against the official route, because Core prepares text and audio differently. The Core text encoder also accepts at most 512 tokens.
+
 ### Core 0.46.0 runtime checks
 
 On 2026-11-27, a fresh Windows CPU install on Python 3.13.9 registered all nine LongCat nodes. Core accepted a validation graph spanning all nine nodes and served the Audio Crop preview as temporary stereo audio with its asset manager on and off. The optional Vocal Extract backend imported on that install.
@@ -157,11 +170,14 @@ Both `comfy_kitchen_int8` runs used the prebuilt kernel for self and audio atten
 | Avatar 1.5 single audio `at2v` | Supported without an image connection; `ai2v` still requires an image |
 | Avatar 1.5 multi audio | Supported with `ai2v` only |
 | Avatar 1.6 single audio `ai2v` with INT8 weights (`official_v16_int8_sharded`) | Supported; completed with one and with two segments on a CUDA host (Windows, ComfyUI Core 0.46.0, `attention_mode=sdpa`), and with one segment using `comfy_kitchen_int8`, see [Validated Compatibility](#validated-compatibility) |
-| Avatar 1.6 single audio `ai2v` with BF16 weights (`official_v16_sharded`) | Implemented; generation was not run here |
+| Avatar 1.6 single audio `ai2v` with BF16 weights (`official_v16_sharded`) | Supported; completed one segment with the Comfy-Org companion set on a CUDA host (Windows, ComfyUI Core 0.46.0, `attention_mode=sdpa`), see [Validated Compatibility](#validated-compatibility) |
+| Avatar 1.6 Comfy-Org ConvRot INT8 single-file DiT (`comfyorg_v16_int8_convrot_single_file`) | Supported with the Comfy-Org companion set; one segment compared against the official BF16 and INT8 outputs on the same host, see [Validated Compatibility](#validated-compatibility) |
+| Avatar 1.6 Comfy-Org companion files (`companion_asset_source=comfyorg`) | Supported with both official Avatar 1.6 sharded modes and the ConvRot mode; local files only, never downloaded by the node |
 | Avatar 1.6 `at2v`, two-speaker, 720p, and macOS or MLX | Not claimed; not run |
 | 480p and 720p generation | Supported for Avatar 1.5; Avatar 1.6 was run at the example workflow's `480p` setting only |
 | Distill inference | Required for both versions: Avatar 1.5 uses the selected distill LoRA, Avatar 1.6 uses the DMD and OPSD LoRA pair from its checkpoint by default; sampler defaults are 8 steps, text CFG 1.0, audio CFG 1.0 |
-| Single-file DiT `.safetensors` | Supported for Avatar 1.5 from `ComfyUI/models/diffusion_models/` |
+| Single-file DiT `.safetensors` | Supported for Avatar 1.5 from `ComfyUI/models/diffusion_models/`; for Avatar 1.6, only the Comfy-Org ConvRot file through its own mode |
+| DiT block streaming (`block_num` 1 or more) | Supported on CUDA, with prefetch from pinned host memory; falls back to synchronous placement with a console warning when pinned transfers are unavailable |
 | Official sharded DiT | Supported for Avatar 1.5 and Avatar 1.6 `base_model/` checkpoints |
 | Official sharded INT8 DiT | Supported for Avatar 1.5 and Avatar 1.6 `base_model_int8/` checkpoints |
 | Manifest-backed official weight download | Supported for known official Avatar 1.5 and Avatar 1.6 sharded DiT assets (Avatar 1.6 also includes `scheduler/` and the LoRA pair) and shared LongCat text encoder assets |
@@ -339,7 +355,7 @@ The LoRA widget can stay at `none`. Choose each encoder independently of the mod
 
 ### Comfy-Org ConvRot single-file DiT
 
-1. Place [`longcat-avatar-1.6_int8_convrot.safetensors`](https://huggingface.co/Comfy-Org/LongCat-Video-Avatar/blob/440839e15db90ec3ccd2dab1a5ac5e5252adec6e/diffusion_models/longcat-avatar-1.6_int8_convrot.safetensors) in `ComfyUI/models/diffusion_models/` or a subfolder such as `Longcat/`.
+1. Place [`longcat-avatar-1.6_int8_convrot.safetensors`](https://huggingface.co/Comfy-Org/LongCat-Video-Avatar/blob/440839e15db90ec3ccd2dab1a5ac5e5252adec6e/diffusion_models/longcat-avatar-1.6_int8_convrot.safetensors) in `ComfyUI/models/diffusion_models/` or a subfolder such as `Longcat/`. The node does not download it.
 2. Choose `comfyorg_v16_int8_convrot_single_file` in the Model node and set `companion_asset_source` to `comfyorg`. Install both companion LoRAs and choose the Wan 2.1 VAE as described above.
 3. Leave `comfyorg_dit_file` at `auto` when only one file has the standard name. If several paths match, choose the exact relative path. If several configured roots contain that path, keep one copy.
 
@@ -374,7 +390,7 @@ Third-party wrapper-specific conversions and scheduler names are engineering ref
 
 FP16, FP8, GGUF, and alternate scheduler controls are not accepted official runtime modes in this release. They remain unsupported or experimental until implemented with explicit compatibility checks, tests, and documentation.
 
-Official runtime precision remains bf16 by default. Official INT8 support is selected through `official_int8_sharded` or `official_v16_int8_sharded` as a checkpoint/weight mode, not through a generic FP8 runtime switch. FP16, FP8, and GGUF are not runtime precision modes in this release.
+Official runtime precision remains bf16 by default. Official INT8 support is selected through `official_int8_sharded` or `official_v16_int8_sharded` as a checkpoint/weight mode, not through a generic FP8 runtime switch. The Comfy-Org ConvRot INT8 file is a separate local mode, `comfyorg_v16_int8_convrot_single_file`. FP16, FP8, and GGUF are not runtime precision modes in this release.
 
 ## Automatic Official Weight Download
 
@@ -416,7 +432,7 @@ Those commands download the upstream repository layout more broadly than the nod
 
 | Node | Purpose |
 | --- | --- |
-| `(auto)Load LongCat Avatar Model` | Loads the DiT source selected by `inference_weight_mode`, the VAE, and the required Avatar 1.5 distill LoRA (Avatar 1.6 loads its DMD and OPSD LoRA pair from the checkpoint) |
+| `(auto)Load LongCat Avatar Model` | Loads the DiT source selected by `inference_weight_mode`, the VAE, and the required Avatar 1.5 distill LoRA. Avatar 1.6 loads its DMD and OPSD LoRA pair from the checkpoint, or the Comfy-Org pair from `ComfyUI/models/loras/` when `companion_asset_source` is `comfyorg` |
 | `LongCat Avatar Whisper` | Loads `whisper-large-v3.safetensors` from `ComfyUI/models/audio_encoders/` |
 | `LongCat Avatar Text Encode` | Preferred official-first text node. Without `clip`, it uses the shared official `LongCat-Video` tokenizer and UMT5 text encoder; with `clip`, it uses the ComfyUI `Load CLIP` single-file fallback |
 | `LongCat Avatar Audio Crop` | Trims a ComfyUI audio input by start/end time, returns AUDIO, and provides an inline cropped-audio preview |
@@ -430,7 +446,7 @@ Typical graph order:
 
 1. Load the model with `(auto)Load LongCat Avatar Model`.
 2. Prefer `LongCat Avatar Text Encode` without connecting `clip` for official prompt-conditioning parity. It can auto-download the shared base `LongCat-Video` tokenizer/text encoder assets when `auto_download_missing_text_encoder` is enabled.
-3. Load Whisper with `LongCat Avatar Whisper`.
+3. Load Whisper with `LongCat Avatar Whisper`, or the Comfy-Org Whisper encoder with Core **Load Audio Encoder**.
 4. Existing `Load CLIP` + `LongCat Avatar Text Encode` graphs remain supported as the UMT5 single-file fallback path.
 5. Optionally trim source audio with `LongCat Avatar Audio Crop`. Its `Crop Preview` button queues only this output node so you can crop and preview audio without running the downstream sampler/video nodes.
 6. Encode audio with `LongCat Avatar Audio Encode`, and set its `model_version` to the Avatar version of the model loaded in step 1.
@@ -518,9 +534,11 @@ If `p_box` is empty, the node still builds audio conditioning, but it does not p
 - `ref_img_index`: integer frame index for the reference image insertion/attention anchor used during continuation. It defaults to 10; official guidance commonly uses values in the 0 to 24 range for consistency.
 - `mask_frame_range`: integer radius around `ref_img_index` where reference-frame attention is masked to reduce repeated motion. It defaults to 3; larger values may reduce repeated actions but can introduce artifacts. For Avatar 1.6, upstream changed its own default from 3 to 0 and its continuation examples use 0, so use 0 with Avatar 1.6; the Avatar 1.6 example workflow sets 0. This node's default stays 3 so that saved Avatar 1.5 workflows keep their values. `LongCat Avatar Audio Window` has the same control with the same default.
 - `p_box`: optional person boxes for `LongCat Avatar Audio Encode`; see [Audio Conditioning And Dual-Person Mode](#audio-conditioning-and-dual-person-mode) for left/right audio mapping and coordinate order.
-- `block_num`: `0` loads the full DiT on CUDA and offloads it after generation. Values from `1` to `64` prefetch that many blocks ahead of the current block, up to 47 on the 48-block models. Higher values use more VRAM and may improve throughput. Streaming uses pinned CPU memory when available, with a plugin pin budget of 40% of physical RAM. Set `LONGCAT_STREAMING_ASYNC=0` to use synchronous transfers.
+- `block_num`: `0` loads the full DiT on CUDA and offloads it after generation. Values from `1` to `64` prefetch that many blocks ahead of the current block, up to 47 on the 48-block models. Higher values use more VRAM and may improve throughput. Streaming uses pinned CPU memory when available, with a plugin pin budget of 40% of physical RAM. Set `LONGCAT_STREAMING_ASYNC=0` to use synchronous transfers. When pinned transfers are not available, for example without enough free host memory, streaming uses synchronous placement and the console prints `DiT streaming uses synchronous placement:` followed by the reason.
 - `offload_device`: VAE offload target used during denoising. `cpu` is the default and preserves the lower-VRAM behavior. `cuda` keeps the VAE resident on the active CUDA device to avoid VAE CPU/GPU transfers, but requires more VRAM.
-- `inference_weight_mode`: choose `single_file_safetensors`, `official_sharded`, `official_int8_sharded`, `official_v16_sharded`, or `official_v16_int8_sharded`; the node auto-selects the corresponding default DiT source and the Avatar version.
+- `inference_weight_mode`: choose `single_file_safetensors`, `official_sharded`, `official_int8_sharded`, `official_v16_sharded`, `official_v16_int8_sharded`, or `comfyorg_v16_int8_convrot_single_file`; the node auto-selects the corresponding default DiT source and the Avatar version.
+- `companion_asset_source` (Avatar 1.6 only): `official`, the default, uses the LoRA pair from the official checkpoint. `comfyorg` uses the Comfy-Org DMD and OPSD LoRAs from `ComfyUI/models/loras/` and expects the Wan 2.1 VAE in the `vae` widget; the ConvRot mode requires it. See [Comfy-Org companion assets for Avatar 1.6](#comfy-org-companion-assets-for-avatar-16).
+- `comfyorg_dit_file` (ConvRot mode only): `auto` finds the one file with the standard name; choose the exact relative path when several match.
 - `auto_download_missing_weights`: on/off toggle for bounded official sharded checkpoint download (Avatar 1.5 and Avatar 1.6) when required files are missing.
 - `lora_mix_steps` (Avatar 1.6 only): whole number from 1 to 8, default 4. The first N denoising steps mix the DMD and OPSD LoRAs; the remaining steps use OPSD only. Ignored for Avatar 1.5.
 - `lora_mix_alpha` (Avatar 1.6 only): number from 0.0 to 1.0, default 1.0. The DMD weight in the mixed steps, as `alpha * DMD + (1 - alpha) * OPSD`: 1.0 uses DMD only in those steps and 0.0 uses OPSD only. Ignored for Avatar 1.5.
@@ -552,8 +570,9 @@ Alternate scheduler controls are not exposed. Reference-wrapper scheduler names 
 
 | Tip | Repo-aligned guidance |
 | --- | --- |
-| Choosing Avatar 1.6 | Select `official_v16_int8_sharded` (INT8) or `official_v16_sharded` (BF16) on `(auto)Load LongCat Avatar Model`, and set `model_version` to `avatar-v1.6` on `LongCat Avatar Audio Encode`. The bundled `example_workflows/longcat-avatar1.6.json` sets both and uses the INT8 mode. INT8 is the mode that was run on the observed host; BF16 loading is implemented and was not run there. |
-| LoRA | Leave `lora` at `none`. Avatar 1.6 loads its DMD and OPSD LoRAs from the checkpoint (`loraA`, `loraB`); a LoRA selected in the node is ignored, and the console says so. |
+| Choosing Avatar 1.6 | Select `official_v16_int8_sharded` (INT8) or `official_v16_sharded` (BF16) on `(auto)Load LongCat Avatar Model`, and set `model_version` to `avatar-v1.6` on `LongCat Avatar Audio Encode`. The bundled `example_workflows/longcat-avatar1.6.json` sets both and uses the INT8 mode. INT8 is the mode of the earlier observed runs; BF16 completed one segment with the Comfy-Org companion set in the 1.1.0 checks. |
+| Comfy-Org files | Set `companion_asset_source` to `comfyorg` to use the Comfy-Org LoRAs and Wan 2.1 VAE, or choose `comfyorg_v16_int8_convrot_single_file` for the ConvRot INT8 single-file DiT. See [Comfy-Org companion assets for Avatar 1.6](#comfy-org-companion-assets-for-avatar-16) and [Comfy-Org ConvRot single-file DiT](#comfy-org-convrot-single-file-dit). |
+| LoRA | Leave `lora` at `none`. With the official source, Avatar 1.6 loads its DMD and OPSD LoRAs from the checkpoint (`loraA`, `loraB`); a LoRA selected in the node is ignored, and the console says so. With `comfyorg`, the node finds the Comfy-Org pair by filename. |
 | LoRA mix | The defaults `lora_mix_steps` 4 and `lora_mix_alpha` 1.0 use DMD for the first four steps and OPSD for the rest. See [Generation Controls](#generation-controls). |
 | Several segments | A mixed run does not use the continuation KV cache, so a continuation recomputes the condition frames at every denoising step instead of reusing a cached copy. Measured with `attention_mode=sdpa`, INT8 weights, and the example workflow's `480p` setting on one NVIDIA RTX PRO 6000 Blackwell GPU, the denoising loop took about 110.8 s for segment 1 and 109.7 s for segment 2 in the two-segment Avatar 1.6 run (cache off), and about 111.0 s and 99.9 s in the two-segment Avatar 1.5 run (cache on). These are two different models, so read them as a note about the cache, not as a speed comparison between versions. |
 | `mask_frame_range` | Use 0 with Avatar 1.6, as the example workflow does. |
