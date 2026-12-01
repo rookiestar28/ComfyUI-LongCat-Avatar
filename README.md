@@ -343,7 +343,7 @@ The LoRA widget can stay at `none`. Choose each encoder independently of the mod
 2. Choose `comfyorg_v16_int8_convrot_single_file` in the Model node and set `companion_asset_source` to `comfyorg`. Install both companion LoRAs and choose the Wan 2.1 VAE as described above.
 3. Leave `comfyorg_dit_file` at `auto` when only one file has the standard name. If several paths match, choose the exact relative path. If several configured roots contain that path, keep one copy.
 
-This mode uses INT8 weights and restores each linear's weights to the inference dtype for the current forward. The `attention_mode` setting still selects attention independently. Choose `comfy_kitchen_int8` on a supported CUDA setup or `sdpa` for standard PyTorch attention. This mode uses local files and does not require a native Core LongCat Avatar node or official DiT shards.
+This mode uses INT8 weights and restores each linear's weights to the inference dtype for the current forward. The `attention_mode` setting still selects attention independently. Choose `comfy_kitchen_int8` on a supported CUDA setup or `sdpa` for standard PyTorch attention. This mode uses local files and does not need official DiT shards. It does not require native Core support for LongCat Avatar and is separate from it: the mode belongs to this plugin's own `(auto)Load LongCat Avatar Model` node and uses the plugin's own loader and DiT model. It finds the file through ComfyUI's `diffusion_models` folders and registers no new node, model folder, or model type with ComfyUI.
 
 ## Inference Weight Modes
 
