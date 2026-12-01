@@ -91,6 +91,10 @@ A macOS inference branch, `macOS-MLX`, is available for Apple Silicon MLX testin
 
 ## Validated Compatibility
 
+<details>
+
+<summary><strong>Install, browser and generation checks before 1.1.0</strong></summary>
+
 Historical install and workflow checks cover ComfyUI Core 0.22.3 / Frontend 1.43.18 and Core 0.27.1 / Frontend 1.45.20. The 2026-08-09 checks on Core 0.31.0 with Frontend 1.48.7 and 1.50.3 covered startup, node schemas, workflows, and browser behavior.
 
 On 2026-11-27, a Windows CPU host running Core 0.46.0 with its bundled Frontend 1.59.10 verified registration and schemas for all nine LongCat nodes and checked the LongCat node references in both example workflows. The generation results below come from separate GPU runs.
@@ -114,7 +118,11 @@ Every run in this table used `attention_mode=sdpa`. Both bundled example workflo
 
 With comfy-kitchen 0.2.42 on the same Windows CUDA host, `comfy_kitchen_int8` completed Avatar 1.6 INT8 single-audio generation in one segment (75 frames at 25 fps) and Avatar 1.5 INT8 single-audio generation in two segments (150 frames at 25 fps). The Avatar 1.5 run used the continuation KV cache for the second segment. Both runs exercised the prebuilt kernel for self and audio attention and used SDPA for text attention. With the same settings on that host, the denoising loop took 68.6 s for the Avatar 1.6 segment and 68.7 s and 62.9 s for the two Avatar 1.5 segments, against 111.1 s, 111.0 s, and 99.9 s with `sdpa`, and peak allocated GPU memory was unchanged. These completion and sanity checks leave lip-sync, identity, and image-quality stability unmeasured.
 
-### Avatar 1.6 Comfy-Org checks for 1.1.0
+</details>
+
+<details>
+
+<summary><strong>Avatar 1.6 Comfy-Org checks for 1.1.0</strong></summary>
 
 On 2026-12-01, a Windows CUDA host with ComfyUI Core 0.46.0 and one NVIDIA RTX PRO 6000 Blackwell Workstation Edition GPU ran the same Avatar 1.6 request three times: one `ai2v` single-audio segment of 93 frames at the `480p` setting, 8 steps, the default LoRA mix, `attention_mode=sdpa`, `block_num` 1 with synchronous transfers, and the Comfy-Org companion set with the Core text and audio encoders. Only the DiT changed between the runs:
 
@@ -130,7 +138,11 @@ With the ConvRot DiT on the same host, block streaming with asynchronous transfe
 
 The Comfy-Org LoRAs convert to the same values as the official Avatar 1.6 LoRAs cast to BF16, and the Wan 2.1 VAE decoded the same frames as the official VAE in a seeded CUDA check. On the official Avatar 1.6 INT8 DiT at `480p`, the Comfy-Org LoRAs and VAE reproduced the official frames exactly. Adding the Core text and audio encoders gave 42.8 dB aggregate PSNR against the official route, because Core prepares text and audio differently. The Core text encoder also accepts at most 512 tokens.
 
-### Core 0.46.0 runtime checks
+</details>
+
+<details>
+
+<summary><strong>Core 0.46.0 runtime checks</strong></summary>
 
 On 2026-11-27, a fresh Windows CPU install on Python 3.13.9 registered all nine LongCat nodes. Core accepted a validation graph spanning all nine nodes and served the Audio Crop preview as temporary stereo audio with its asset manager on and off. The optional Vocal Extract backend imported on that install.
 
@@ -142,6 +154,8 @@ Separate Windows CUDA checks on Core 0.46.0, Frontend 1.59.10, Python 3.12.12 an
 | Avatar 1.6 INT8 | 110.8 s | 68.4 s |
 
 Both `comfy_kitchen_int8` runs used the prebuilt kernel for self and audio attention without falling back to SDPA. Each request used LongCat's Whisper path. Peak GPU memory reported by the NVIDIA driver was the same within each pair. These checks cover completion, basic media sanity, and timings on the tested setup. Lip-sync, identity consistency, visual quality, and run-to-run stability were outside their scope.
+
+</details>
 
 ## Table of Contents
 
